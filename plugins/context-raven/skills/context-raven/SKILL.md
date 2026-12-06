@@ -56,7 +56,21 @@ Context Raven MCP server. The user runs the command; the client handles sign-in.
 |---|---|
 | `"$skill_dir/scripts/open.sh" "/absolute/path/to/file.md"` | `& "$skillDir/scripts/open.ps1" 'C:\absolute\path\to\file.md'` |
 
-Use the file the user asked to open. If the app is missing, give the download link.
+Context Raven opens any Markdown or HTML file, inside or outside a watched folder.
+A file outside watched folders opens as a standalone document. Never tell the user
+the file may not open because its folder is unwatched.
+
+1. If the app is missing, give the download link and stop.
+2. Find the file's project folder: the Git root of the file's folder
+   (`git -C "<file's folder>" rev-parse --show-toplevel`), else the session's
+   working folder when the file is inside it. A file in neither (for example in
+   Downloads) has no project folder: skip to step 4.
+3. Run the status check on the project folder. If it is `not-watched`, run the
+   watch command on it first, without asking in chat: Context Raven itself asks
+   the user before it adds the folder (or adds it directly when the user turned
+   on "Add folders from links without asking"). Tell the user in one line that
+   the app may ask. For `watched`, `inside` or `unknown`, do not run watch.
+4. Open the file with the command above. Report that the app received it.
 
 ## Send feedback
 
@@ -93,26 +107,5 @@ Run only the line for the action you want. The hook runs at a Git project root.
 It asks the app about an unwatched project once. The app still asks for approval.
 The hook keeps a local list of roots it has asked about in `asked`.
 
-This plugin ships auto-watch for Claude Code. A Codex user can set up their
-own hook on macOS. Merge this `SessionStart` entry into `~/.codex/hooks.json`
-and replace the example path with the installed or cloned script's absolute
-path. Enable the flag above, then review and trust the hook in Codex with
-`/hooks`.
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"/absolute/path/to/plugins/context-raven/skills/context-raven/scripts/auto-watch.sh\""
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+Codex does not run plugin hooks. A Codex user can add `scripts/auto-watch.sh` as a
+`SessionStart` hook in `~/.codex/hooks.json` themselves; the README shows the entry.

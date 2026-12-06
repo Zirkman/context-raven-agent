@@ -63,8 +63,31 @@ For a release, bump `version` in both `plugin.json` files together.
 ## Watch projects at session start
 
 Auto-watch starts disabled. The [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md)
-shows how to enable it in Claude Code on macOS and how to add a user hook in
-Codex. The hook stores the roots it has asked about in a local file.
+shows how to enable it in Claude Code on macOS. The hook stores the roots it
+has asked about in a local file.
+
+Codex does not run plugin hooks. On macOS, merge this `SessionStart` entry into
+`~/.codex/hooks.json`, replace the example path with the installed script's
+absolute path, enable the flag the skill describes, then review and trust the
+hook in Codex with `/hooks`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"/absolute/path/to/plugins/context-raven/skills/context-raven/scripts/auto-watch.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
 ## Feedback privacy
 
