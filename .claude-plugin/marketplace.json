@@ -1,0 +1,13 @@
+{
+  "name": "context-raven",
+  "description": "Tools for the Context Raven desktop app.",
+  "owner": {
+    "name": "Context Raven"
+  },
+  "plugins": [
+    {
+      "name": "context-raven",
+      "source": "./plugins/context-raven"
+    }
+  ]
+}

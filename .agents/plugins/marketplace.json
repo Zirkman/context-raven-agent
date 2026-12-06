@@ -1,0 +1,16 @@
+{
+  "name": "context-raven",
+  "plugins": [
+    {
+      "name": "context-raven",
+      "source": {
+        "source": "local",
+        "path": "./plugins/context-raven"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      }
+    }
+  ]
+}

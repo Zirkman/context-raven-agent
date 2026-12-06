@@ -1,0 +1,84 @@
+# Context Raven plugin for Claude Code and Codex
+
+The `context-raven` plugin teaches your coding agent to work with the
+[Context Raven desktop app](https://www.contextraven.com/download) on macOS and Windows:
+
+- check whether the current project is a watched folder;
+- ask the app to watch a project (the app always asks you before it adds a new folder);
+- open a local file in the app;
+- send feedback to the Context Raven team, after you approve the exact message.
+
+These actions need no Context Raven account.
+
+## Install
+
+### Claude Code
+
+```sh
+claude plugin marketplace add Zirkman/context-raven-agent
+claude plugin install context-raven@context-raven
+```
+
+### Codex
+
+```sh
+codex plugin marketplace add Zirkman/context-raven-agent
+codex plugin add context-raven@context-raven
+```
+
+Start a new session after installing.
+
+## Cloud vault (optional)
+
+The cloud vault is not part of this plugin. Connect the Context Raven MCP server
+directly; your client asks you to sign in on first use.
+
+```sh
+# Claude Code
+claude mcp add --transport http contextraven https://mcp.contextraven.com/
+# Codex
+codex mcp add contextraven --url https://mcp.contextraven.com/ && codex mcp login contextraven
+```
+
+Claude.ai and other clients: https://www.contextraven.com/mcp
+
+## Update
+
+In Claude Code, enable automatic updates for the marketplace under `/plugin`
+→ **Marketplaces**, or update in a terminal:
+
+```sh
+claude plugin marketplace update context-raven
+claude plugin update context-raven@context-raven
+```
+
+In Codex, refresh the marketplace and start a new session:
+
+```sh
+codex plugin marketplace upgrade context-raven
+```
+
+For a release, bump `version` in both `plugin.json` files together.
+
+## Watch projects at session start
+
+Auto-watch starts disabled. The [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md)
+shows how to enable it in Claude Code on macOS and how to add a user hook in
+Codex. The hook stores the roots it has asked about in a local file.
+
+## Feedback privacy
+
+The desktop plugin shows a preview and asks for your approval before it
+sends feedback. The request sends your message, reply-to email, app version,
+operating system, and any images you name. The Context Raven team receives
+the feedback by email. The request includes image filenames as attachment
+names. Project names, local paths and other file contents stay local unless
+you include them in the message or attachments.
+
+## Local checks
+
+Run `tests/run.sh` with Python 3, Git and curl available. The feedback check
+uses a loopback HTTP server. The Windows runtime checks need PowerShell on
+Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
+to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
+PowerShell 7.

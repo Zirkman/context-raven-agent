@@ -1,0 +1,9 @@
+{
+  "name": "context-raven",
+  "version": "0.1.0",
+  "description": "Check watched folders, open local files, and send feedback to Context Raven.",
+  "author": {
+    "name": "Context Raven"
+  },
+  "homepage": "https://www.contextraven.com"
+}

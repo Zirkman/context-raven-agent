@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then sh \"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\"; fi\nexit 0\n: '\n'@ > $null"
+          }
+        ]
+      }
+    ]
+  }
+}
