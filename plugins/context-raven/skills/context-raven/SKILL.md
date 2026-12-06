@@ -33,6 +33,11 @@ Context Raven MCP server. The user runs the command; the client handles sign-in.
 - Codex: `codex mcp add contextraven --url https://mcp.contextraven.com/ && codex mcp login contextraven`
 - Claude.ai and other clients: https://www.contextraven.com/mcp
 
+## Write files the app shows well
+
+Before you create or substantially edit a Markdown or HTML file for the user to read
+in Context Raven, read `writing.md` in this skill's directory.
+
 ## Watch a folder or show it in the app
 
 | macOS | Windows PowerShell |

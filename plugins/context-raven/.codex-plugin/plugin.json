@@ -1,6 +1,6 @@
 {
   "name": "context-raven",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Check watched folders, open local files, and send feedback to Context Raven.",
   "skills": "./skills/",
   "license": "MIT"
