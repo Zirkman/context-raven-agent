@@ -1,9 +1,12 @@
 """Validate the public JSON and the catalog entries consumed by each client."""
 
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 repo = Path(sys.argv[1])
 names = ("context-raven",)
@@ -17,6 +20,38 @@ def read(path):
         return json.loads((repo / path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SystemExit(f"FAIL manifest-layout missing {path}")
+
+
+def check_installation_offer(skill):
+    instructions = " ".join(skill.split())
+    assert ("For `app-missing` on macOS, check once without `--cached` to find apps outside the "
+            "usual locations. If the app is still missing, follow the installation offer below."
+            in instructions), "FAIL install-confirm-cached-missing"
+    offer = skill.split("## Offer installation\n", 1)[1].split("\n## ", 1)[0]
+    instructions = " ".join(offer.split())
+    assert ("If the decline marker exists and the user has not explicitly asked to open a file "
+            "or watch a folder in Context Raven, give any file path and stop here.") in instructions, "FAIL install-decline-review"
+    assert "and any file path, and stop the requested action before any handoff." in instructions, "FAIL install-decline-stop"
+    assert ("After an explicit yes, clear the decline marker and run the installer" in instructions), "FAIL install-decline-after-consent"
+    assert "with a 10-minute tool timeout." in instructions, "FAIL install-tool-timeout"
+    assert "Never run two installers in parallel." in instructions, "FAIL install-no-parallel"
+    assert ("If the sandbox blocks it, ask the user to approve running the installer outside the sandbox."
+            in instructions), "FAIL install-codex-escalation"
+
+    commands = dict(re.findall(r"^\| ([^|]+?) \| `([^`]+)` \|", offer, flags=re.MULTILINE))
+    with tempfile.TemporaryDirectory(prefix="context-raven-decline-") as directory:
+        env = dict(os.environ, XDG_CONFIG_HOME=directory)
+        marker = Path(directory) / "context-raven-agent/install-declined"
+
+        def run(action):
+            command = commands["Set decline marker path"] + "\n" + commands[action]
+            return subprocess.run(["sh", "-c", command], env=env, check=False).returncode
+
+        assert run("Check for a decline") == 1, "FAIL install-decline-initial"
+        assert run("Record a decline") == 0 and marker.is_file(), "FAIL install-decline-write"
+        assert run("Check for a decline") == 0, "FAIL install-decline-persistent"
+        assert run("Clear a decline") == 0 and not marker.exists(), "FAIL install-decline-clear"
+        assert run("Check for a decline") == 1, "FAIL install-decline-cleared"
 
 
 claude = read(".claude-plugin/marketplace.json")
@@ -47,7 +82,9 @@ for index, name in enumerate(names):
     assert "hooks" not in codex_manifest
     skill = (repo / base / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith(f"---\nname: {name}\ndescription: ")
-    assert len(skill.splitlines()) <= 120
+    # Keep the skill within its loading budget and preserve its safety rules.
+    assert len(skill.splitlines()) <= 140
+    check_installation_offer(skill)
 assert len(versions) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", next(iter(versions))), "FAIL manifest-versions differ"
 assert not (repo / "plugins/context-raven/.mcp.json").exists()
 assert not (repo / "plugins/context-raven-cloud").exists(), "FAIL manifest-layout: the cloud vault is the standalone MCP server"

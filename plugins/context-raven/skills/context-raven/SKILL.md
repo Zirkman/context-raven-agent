@@ -1,29 +1,54 @@
 ---
 name: context-raven
-description: Use when the user asks to add or watch this project in Context Raven, check whether a folder is watched, open a local file in Context Raven, or send feedback to Context Raven.
+description: Use when you have created a local file to present to the user for review, or when the user asks to watch a project, check whether a folder is watched, open a file, or send feedback in Context Raven.
 ---
 
 # Context Raven desktop
 
-Set `skill_dir` (macOS) or `$skillDir` (PowerShell) to the directory of this
-file. Keep the command working directory in the user's project. Quote each
-path and value as a separate argument.
+Set `skill_dir` (macOS) or `$skillDir` (PowerShell) to this file's directory.
+Run commands in the user's project. Quote each path and value separately.
 
 ## Check the app or a folder
 
+On macOS, the installed marker is `${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent/app-installed`.
+On Windows, it is `$env:APPDATA\context-raven-agent\app-installed`. With
+`--cached`, status checks app presence and the watched-folders list. If the
+marker exists, it skips the slower macOS app lookup.
+
 | macOS | Windows PowerShell |
 |---|---|
-| `"$skill_dir/scripts/status.sh" "$PWD"` | `& "$skillDir/scripts/status.ps1" "$($PWD.Path)"` |
+| `"$skill_dir/scripts/status.sh" --cached "$PWD"` | `& "$skillDir/scripts/status.ps1" --cached "$($PWD.Path)"` |
 
-Pass the folder the user named if it differs from the current folder. Read the
-first output line.
+Use the requested folder and read the first output line.
 
 - For `watched` or `inside`, tell the user which watched folder covers it.
 - For `not-watched`, tell the user the folder is currently unwatched.
-- For `unknown`, ask the user to start or update the app if they need to check
-  the list. An unavailable mirror leaves the watch state unknown.
-- For `app-missing`, give the [desktop download link](https://www.contextraven.com/download).
-  Let the user install the app.
+- For `unknown`, ask the user to start or update the app if they need the watched-folders list.
+- For `app-missing` on macOS, check once without `--cached` to find apps outside the
+  usual locations. If the app is still missing, follow the installation offer below.
+
+## Offer installation
+
+| Action | macOS | Windows PowerShell |
+|---|---|---|
+| Set decline marker path | `declined="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent/install-declined"` | `$declined = Join-Path $env:APPDATA 'context-raven-agent/install-declined'` |
+| Check for a decline | `test -f "$declined"` | `Test-Path -LiteralPath $declined -PathType Leaf` |
+| Record a decline | `mkdir -p "${declined%/*}" && touch "$declined"` | `[void] [IO.Directory]::CreateDirectory((Split-Path -Parent $declined)); [IO.File]::WriteAllText($declined, '')` |
+| Clear a decline | `rm -f "$declined"` | `if (Test-Path -LiteralPath $declined -PathType Leaf) { Remove-Item -LiteralPath $declined }` |
+| Run the installer | `"$skill_dir/scripts/install.sh" --yes` | `& "$skillDir/scripts/install.ps1" --yes` |
+
+If the decline marker exists and the user has not explicitly asked to open a file
+or watch a folder in Context Raven, give any file path and stop here.
+Ask “Context Raven is not installed. Install it now?” in the user's language.
+If the user declines, record the decline, give the [desktop download link](https://www.contextraven.com/download)
+and any file path, and stop the requested action before any handoff.
+After an explicit yes, clear the decline marker and run the installer with a
+10-minute tool timeout. Never run two installers in parallel. In Codex, the
+installer needs network access and writes outside the workspace. If the sandbox
+blocks it, ask the user to approve running the installer outside the sandbox.
+Continue after `result=installed`. If `launched=false`, tell the user that the
+installed app could not launch. On refusal or an unsupported platform, relay the
+details and give the download link and any file path.
 
 Local folders work without a cloud account. Never ask for cloud sign-in for local work.
 If the user asks about sharing notes, other devices or the cloud vault, offer the
@@ -38,6 +63,12 @@ Context Raven MCP server. The user runs the command; the client handles sign-in.
 Before you create or substantially edit a Markdown or HTML file for the user to read
 in Context Raven, read `writing.md` in this skill's directory.
 
+## Present a file for review
+
+After creating a file for review, run the app check above. If the app is missing,
+follow the installation offer rules. Give the file's path in your reply. Open a
+Markdown or HTML file in Context Raven only if the user asks.
+
 ## Watch a folder or show it in the app
 
 | macOS | Windows PowerShell |
@@ -47,13 +78,13 @@ in Context Raven, read `writing.md` in this skill's directory.
 1. Use the folder the user named or the current folder if they asked for this
    project. Never watch the root, a drive root, the home folder itself, or a
    folder the user neither named nor is working in.
-2. Run the status check first. If the app is missing, give the download link.
+2. Run the app check above for the chosen folder. Resolve `app-missing` before the handoff.
 3. Run the watch command. If the folder is covered, report its watched root.
    Add `--reveal` only if the user asks to show it in the app.
 4. Tell the user that Context Raven asks for confirmation before adding a new
-   eligible folder. Let the user confirm in the app. A successful handoff means
-   the OS accepted the link. Run status again if the user asks you to verify
-   that the app added the folder.
+   eligible folder. A successful handoff means the OS accepted the link. Run
+   status again after a handoff failure or if the user asks you to verify that
+   the app added the folder.
 
 ## Open a file
 
@@ -65,17 +96,16 @@ Context Raven opens any Markdown or HTML file, inside or outside a watched folde
 A file outside watched folders opens as a standalone document. Never tell the user
 the file may not open because its folder is unwatched.
 
-1. If the app is missing, give the download link and stop.
-2. Find the file's project folder: the Git root of the file's folder
-   (`git -C "<file's folder>" rev-parse --show-toplevel`), else the session's
-   working folder when the file is inside it. A file in neither (for example in
-   Downloads) has no project folder: skip to step 4.
-3. Run the status check on the project folder. If it is `not-watched`, run the
+1. Run the app check above. Resolve `app-missing` before the handoff.
+2. Find the project's Git root (`git -C "<file's folder>" rev-parse --show-toplevel`).
+   Fall back to the working folder if it contains the file. Otherwise skip to step 4.
+3. Check the project folder with `--cached`. If it is `not-watched`, run the
    watch command on it first, without asking in chat: Context Raven itself asks
    the user before it adds the folder (or adds it directly when the user turned
    on "Add folders from links without asking"). Tell the user in one line that
    the app may ask. For `watched`, `inside` or `unknown`, do not run watch.
-4. Open the file with the command above. Report that the app received it.
+4. Open the file with the command above. On success, report the handoff.
+   If the handoff fails, the command clears the marker. Run status again.
 
 ## Send feedback
 
@@ -98,9 +128,7 @@ the file may not open because its folder is unwatched.
 
 ## Auto-watch at session start
 
-Claude Code can run the included hook on macOS. It starts disabled. The user
-can enable or disable it from a terminal.
-
+The Claude Code hook starts disabled on macOS. Run the line for the desired action.
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
 mkdir -p "$config"
@@ -108,9 +136,5 @@ touch "$config/auto-watch"    # Enable
 rm -f "$config/auto-watch"   # Disable
 ```
 
-Run only the line for the action you want. The hook runs at a Git project root.
-It asks the app about an unwatched project once. The app still asks for approval.
-The hook keeps a local list of roots it has asked about in `asked`.
-
-Codex does not run plugin hooks. A Codex user can add `scripts/auto-watch.sh` as a
-`SessionStart` hook in `~/.codex/hooks.json` themselves; the README shows the entry.
+The hook records each Git project root it asks the app about in `asked`. The app still asks for approval.
+Codex users can add a `SessionStart` hook in `~/.codex/hooks.json` using the README entry.

@@ -33,7 +33,7 @@ MUTATIONS = {
     "feedback-wrong-success-exit": ("feedback.sh", '200) "$server_success" ;;', "200) false ;;", "feedback-success-exit"),
     "feedback-retry": ("feedback.sh", "--retry 0", "--retry 1 --retry-delay 1", "feedback-429-request-count"),
     "feedback-no-limits": ("feedback.sh", '[ "$total_bytes" -le 10485760 ]', "true", "feedback-image-size"),
-    "auto-no-flag": ("auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0', ":", "auto-no-flag-existing-config"),
+    "auto-no-flag": ("auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0', ":", "auto-no-flag"),
     "auto-subdir": ("auto-watch.sh", '[ "$root" = "$dir" ] || exit 0', ":", "auto-subdir"),
     "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-second"),
     "hook-force-bash": (
@@ -41,8 +41,309 @@ MUTATIONS = {
         '"type": "command", "shell": "bash",', "hook-default-shell",
     ),
     "manifest-version": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.1.0"',
+        "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.2.0"',
         '"version": "99.99.99"', "manifest-versions",
+    ),
+    "status-no-marker": ("status.sh", "        raven_app_marker write || :", "        :", "status-marker-write"),
+    "status-ignore-marker": (
+        "status.sh", 'if "$cached" && raven_app_marker present; then lookup=--cached; fi', ":", "status-uses-marker-mtime",
+    ),
+    "status-trust-stale-marker": (
+        "status.sh", 'if ! raven_app_installed "$lookup"; then',
+        'if [ -z "$lookup" ] && ! raven_app_installed "$lookup"; then', "status-stale-marker",
+    ),
+    "status-keep-stale-marker": (
+        "status.sh", "        raven_app_marker remove || :", "        :", "status-stale-marker-removal",
+    ),
+    "open-keep-marker": ("open.sh", "    raven_app_marker remove || :", "    :", "open-marker-remove"),
+    "watch-keep-marker": ("watch.sh", "    raven_app_marker remove || :", "    :", "watch-marker-remove"),
+    "install-no-consent": (
+        "install.sh", '[ "$#" -eq 1 ] && [ "$1" = --yes ] || refuse consent', ":", "install-consent",
+    ),
+    "install-no-checksum": (
+        "install.sh", '[ "${actual_sha%% *}" = "$expected_sha" ] || refuse checksum', ":", "install-checksum",
+    ),
+    "install-no-size": ("install.sh", '[ "$actual_size" = "$expected_size" ] || refuse size', ":", "install-size"),
+    "install-lookalike-host": (
+        "install.sh", "allowed_url() {", 'allowed_url() {\n    case "$1" in https://downloads.contextraven.com*) return 0 ;; esac',
+        "install-lookalike",
+    ),
+    "install-embedded-host": (
+        "install.sh", "allowed_url() {", 'allowed_url() {\n    case "$1" in https://*"$download_root"*) return 0 ;; esac',
+        "install-embedded",
+    ),
+    "install-allow-traversal": ("install.sh", "|*/../*|*/./*", "", "install-traversal"),
+    "install-file-without-test": (
+        "install.sh", 'file:///*) [ "${CONTEXT_RAVEN_TEST:-}" = 1 ] ;;', "file:///*) return 0 ;;", "install-local-manifest",
+    ),
+    "install-file-artifact-without-test": (
+        "install.sh", 'allowed_url "$url" || refuse host',
+        'allowed_url "$url" || case "$url" in file:///*) : ;; *) refuse host ;; esac', "install-local-artifact",
+    ),
+    "install-allow-intel": ("install.sh", "Darwin:arm64|Darwin:aarch64", "Darwin:*", "install-unsupported-Darwin"),
+    "install-allow-linux": ("install.sh", "Darwin:arm64|Darwin:aarch64", "Darwin:arm64|Darwin:aarch64|Linux:*", "install-unsupported-Linux"),
+    "install-optional-version": (
+        "status.sh", ' || !("artifact-version" in manifest)', "", "install-missing",
+    ),
+    "install-string-size": (
+        "status.sh", 'if (scope == "artifact-size") {',
+        'if (scope == "artifact-size") { if (c == "\\"") { manifest[scope] = string_value(); return !invalid }',
+        "install-wrong-type",
+    ),
+    "install-duplicate-field": (
+        "status.sh", 'if (child != "" && mode == "installer-manifest" && seen[child]++) return 0', "",
+        "install-duplicate",
+    ),
+    "install-no-codesign": (
+        "install.sh", 'codesign --verify --deep --strict "-R=$signing_requirement" "$copied" >/dev/null 2>&1',
+        "true", "install-codesign-refused",
+    ),
+    "install-no-signing-requirement": (
+        "install.sh", ' "-R=$signing_requirement"', "", "install-wrong-team-refused",
+    ),
+    "install-no-team-id": (
+        "install.sh", r' and certificate leaf[subject.OU] = \"$team_id\"', "", "install-wrong-team-refused",
+    ),
+    "install-no-bundle-id": (
+        "install.sh", r' and identifier \"$bundle_id\"', "", "install-wrong-identifier-refused",
+    ),
+    "install-no-developer-id-intermediate": (
+        "install.sh", " and certificate 1[field.1.2.840.113635.100.6.2.6] exists", "", "install-wrong-intermediate-refused",
+    ),
+    "install-no-developer-id-leaf": (
+        "install.sh", " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", "", "install-wrong-leaf-refused",
+    ),
+    "install-no-spctl": (
+        "install.sh", 'spctl --assess --type execute "$copied" >/dev/null 2>&1', "true", "install-spctl-refused",
+    ),
+    "install-no-refusal-detach": (
+        "install.sh", 'if "$attached" && detach; then attached=false; fi', ":", "install-codesign-detach",
+    ),
+    "install-no-replace-rollback": (
+        "install.sh", 'if ! "$installed"; then', "if false; then", "install-nested-cleaned",
+    ),
+    "install-delete-competing-target": (
+        "install.sh", '                    moved="$target/$raven_app.app"',
+        '                    rm -rf "$target"\n                    moved="$target/$raven_app.app"', "install-nested-preserved",
+    ),
+    "install-restore-into-occupied-target": (
+        "install.sh", '{ [ -e "$target" ] || [ -L "$target" ] || ! mv -h "$staging/previous.app" "$target"; }',
+        '! mv -h "$staging/previous.app" "$target"', "install-nested-recovery",
+    ),
+    "install-accept-nested-move": (
+        "install.sh", ' && [ ! -e "$target/$raven_app.app" ]', "", "install-nested-refused",
+    ),
+    "install-accept-missing-contents": (
+        "install.sh", '[ -d "$target/Contents" ] && ', "", "install-missing-contents-refused",
+    ),
+    "install-rollback-launch-failure": (
+        "install.sh", "installed=true", 'open -a "$target" >/dev/null 2>&1 || refuse launch\ninstalled=true',
+        "install-launch-failed-result",
+    ),
+    "install-hide-backup-path": (
+        "install.sh", 'if [ -d "$stage_path/previous.app" ]; then', "if false; then", "install-abandoned-recovery-path",
+    ),
+    "install-hide-staging-instructions": (
+        "install.sh", "If no installer is running: Remove the folder %s and try again.",
+        "Staging directory %s", "install-abandoned-remove-instructions",
+    ),
+    "install-delete-interrupted-staging": (
+        "install.sh", "            printf 'If no installer is running:",
+        '            rm -rf "$stage_path"\n            printf \'If no installer is running:', "install-abandoned-preserved",
+    ),
+    "install-no-marker": ("install.sh", "raven_app_marker write || :", ":", "install-launch-failed-marker"),
+    "install-no-manifest-cap": (
+        "install.sh", '"$work/downloads.json" 65536 ||', '"$work/downloads.json" 131072 ||', "install-manifest-limit",
+    ),
+    "install-no-artifact-cap": (
+        "install.sh", '"$work/installer.dmg" "$expected_size" ||',
+        '"$work/installer.dmg" "$((expected_size + 1))" ||', "install-artifact-limit",
+    ),
+    "install-no-connect-timeout": ("install.sh", "--connect-timeout 10 ", "", "install-download-options"),
+    "install-no-transfer-timeout": ("install.sh", "--max-time 120 ", "", "install-download-options"),
+    "install-use-curl-config": ("install.sh", "curl -q ", "curl ", "install-download-options"),
+    "install-allow-http": ("install.sh", "protocol='=https'", "protocol='=http,https'", "install-download-options"),
+    "install-follow-redirects": ("install.sh", "curl -q ", "curl -q --location ", "install-download-options"),
+    "install-no-user-directory": (
+        "install.sh", 'if [ ! -d "$install_dir" ] || [ ! -w "$install_dir" ]; then',
+        "if false; then", "install-permission-fallback",
+    ),
+    "install-download-before-permission": (
+        "install.sh", 'mkdir -p "$install_dir" 2>/dev/null || refuse permission',
+        'mkdir -p "$install_dir" 2>/dev/null || { fetch "$manifest_url" /dev/null 65536; refuse permission; }',
+        "install-permission-before-download",
+    ),
+    "skill-ignore-decline-on-review": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "or watch a folder in Context Raven, give any file path and stop here.",
+        "or watch a folder in Context Raven, offer installation again.", "install-decline-review",
+    ),
+    "skill-skip-decline-marker": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", ' && touch "$declined"', "", "install-decline-write",
+    ),
+    "skill-keep-decline-marker": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", '`rm -f "$declined"`', "`:`", "install-decline-clear",
+    ),
+    "skill-handoff-after-decline": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "and stop the requested action before any handoff.",
+        "and proceed with the handoff.", "install-decline-stop",
+    ),
+    "skill-clear-decline-before-consent": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "After an explicit yes, clear the decline marker",
+        "Before asking, clear the decline marker", "install-decline-after-consent",
+    ),
+    "skill-short-installer-timeout": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "10-minute tool timeout", "default tool timeout", "install-tool-timeout",
+    ),
+    "skill-parallel-installers": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "Never run two installers in parallel.",
+        "Installers can run in parallel.", "install-no-parallel",
+    ),
+    "skill-no-escalation": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "blocks it, ask the user to approve running the installer outside the sandbox.",
+        "blocks it, stop.", "install-codex-escalation",
+    ),
+    "skill-trust-cached-missing": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "on macOS, check once without `--cached`",
+        "on macOS, use the cached result", "install-confirm-cached-missing",
+    ),
+}
+
+WINDOWS_MUTATIONS = {
+    "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
+    "windows-status-ignore-marker": (
+        "status.ps1", "if (!$Cached -or !(Set-RavenAppMarker Present)) {", "if ($true) {", "windows-status-uses-marker-mtime",
+    ),
+    "windows-status-trust-stale-marker": (
+        "status.ps1", "function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {\n    if (!(Get-RavenExecutable)) {",
+        "function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {\n"
+        "    if ((!$Cached -or !(Set-RavenAppMarker Present)) -and !(Get-RavenExecutable)) {", "windows-status-stale-marker",
+    ),
+    "windows-status-keep-stale-marker": (
+        "status.ps1", "        Set-RavenAppMarker Remove", "", "windows-status-stale-marker-removal",
+    ),
+    "windows-status-trust-orphaned-protocol": (
+        "status.ps1", "if (!(Get-RavenExecutable)) {", "if (!(Get-RavenProtocol)) {", "windows-status-orphaned-protocol",
+    ),
+    "windows-open-keep-marker": ("open.ps1", "    Set-RavenAppMarker Remove", "", "windows-open-marker-remove"),
+    "windows-watch-keep-marker": ("watch.ps1", "    Set-RavenAppMarker Remove", "", "windows-watch-marker-remove"),
+    "windows-install-no-consent": (
+        "install.ps1", "if ($args.Count -ne 1 -or $args[0] -cne '--yes') {", "if ($false) {", "windows-install-consent",
+    ),
+    "windows-install-no-checksum": (
+        "install.ps1", 'if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop).Hash -ine $artifact.sha256) {',
+        "if ($false) {", "windows-install-checksum",
+    ),
+    "windows-install-no-size": (
+        "install.ps1", 'if ((Get-Item -LiteralPath $installer -ErrorAction Stop).Length -ne $artifact.size) {',
+        "if ($false) {", "windows-install-size",
+    ),
+    "windows-install-lookalike-host": (
+        "install.ps1", 'function Test-RavenDownloadUrl ([string] $Url) {',
+        "function Test-RavenDownloadUrl ([string] $Url) {\n    if ($Url -clike 'https://downloads.contextraven.com.evil/*') { return $true }",
+        "windows-install-lookalike",
+    ),
+    "windows-install-embedded-host": (
+        "install.ps1", 'function Test-RavenDownloadUrl ([string] $Url) {',
+        'function Test-RavenDownloadUrl ([string] $Url) {\n    if ($Url -clike "https://*$downloadRoot*") { return $true }',
+        "windows-install-embedded",
+    ),
+    "windows-install-allow-traversal": (
+        "install.ps1", """ -and "/$path/" -cnotmatch '/\\.{1,2}/'""", "", "windows-install-traversal",
+    ),
+    "windows-install-file-without-test": (
+        "install.ps1", "$env:CONTEXT_RAVEN_TEST -ceq '1' -and ", "", "windows-install-local-manifest",
+    ),
+    "windows-install-file-artifact-without-test": (
+        "install.ps1", "if (!(Test-RavenDownloadUrl $artifact.url)) {",
+        "if (!(Test-RavenDownloadUrl $artifact.url) -and !$artifact.url.StartsWith('file:///')) {",
+        "windows-install-local-artifact",
+    ),
+    "windows-install-allow-arm": (
+        "install.ps1", "Where-Object Architecture -ne 9", "Where-Object { $_.Architecture -notin @(9, 12) }",
+        "windows-install-arm",
+    ),
+    "windows-install-optional-version": (
+        "install.ps1", """ -or
+        $artifact.version -isnot [string] -or $artifact.version -cnotmatch '\\A[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.+-]+)?\\z'""",
+        "", "windows-install-missing",
+    ),
+    "windows-install-string-size": (
+        "install.ps1", "($artifact.size -isnot [int] -and $artifact.size -isnot [long]) -or ",
+        "", "windows-install-wrong-type",
+    ),
+    "windows-install-allow-invalid-signature": (
+        "install.ps1", "$signatureStatus -ne 'Valid' -or ", "", "windows-install-bad-signature",
+    ),
+    "windows-install-allow-unsigned": (
+        "install.ps1", "if ($signatureStatus -ne 'Valid' -or !(Test-RavenPublisher $authenticode.SignerCertificate))",
+        "if ($signatureStatus -ne 'NotSigned' -and ($signatureStatus -ne 'Valid' -or !(Test-RavenPublisher $authenticode.SignerCertificate)))",
+        "windows-install-unsigned",
+    ),
+    "windows-install-ignore-publisher": (
+        "install.ps1", " -or !(Test-RavenPublisher $authenticode.SignerCertificate)", "", "windows-install-other-publisher",
+    ),
+    "windows-install-substring-publisher": (
+        "install.ps1", "!(Test-RavenPublisher $authenticode.SignerCertificate)",
+        "!([string] $authenticode.SignerCertificate.Subject).Contains('Netmark s. r. o.')", "windows-install-lookalike-publisher",
+    ),
+    "windows-install-require-exact-subject": (
+        "install.ps1", "!(Test-RavenPublisher $authenticode.SignerCertificate)",
+        "$authenticode.SignerCertificate.Subject -cne 'Netmark s. r. o.'", "windows-install-netmark",
+    ),
+    "windows-install-ignore-country": (
+        "install.ps1", """($countries.Count -eq 0 -or ($countries.Count -eq 1 -and $countries[0] -cin @('C=SK', 'C="SK"')))""",
+        "$true", "windows-install-wrong-country",
+    ),
+    "windows-install-require-country": (
+        "install.ps1", "$countries.Count -eq 0 -or ", "", "windows-install-optional-country",
+    ),
+    "windows-install-ignore-organization": (
+        "install.ps1", '$organizations.Count -eq 1 -and $organizations[0] -cin @("O=$publisher", "O=`"$publisher`"") -and',
+        "", "windows-install-wrong-organization",
+    ),
+    "windows-install-split-quoted-subject": (
+        "install.ps1", r'(?=(?:[^"]*"[^"]*")*[^"]*\z)', "", "windows-install-quoted-organization",
+    ),
+    "windows-install-ignore-cn": (
+        "install.ps1", '$commonNames.Count -eq 1 -and $commonNames[0] -cin @("CN=$publisher", "CN=`"$publisher`"") -and',
+        "$true -and", "windows-install-missing-cn",
+    ),
+    "windows-install-ignore-simple-name": (
+        "install.ps1", " -or $Certificate.GetNameInfo('SimpleName', $false) -cne $publisher",
+        "", "windows-install-wrong-simple-name",
+    ),
+    "windows-install-ignore-process-exit": (
+        "install.ps1", "if ($null -eq $process.ExitCode -or $process.ExitCode -ne 0) {", "if ($false) {", "windows-install-process-exit",
+    ),
+    "windows-install-no-process-handle": ("install.ps1", "    $null = $process.Handle", "", "windows-install-process-handle"),
+    "windows-install-no-wait": ("install.ps1", "    $process.WaitForExit()", "", "windows-install-waits"),
+    "windows-install-wait-for-tree": (
+        "install.ps1", "Start-Process -FilePath $installer -PassThru",
+        "Start-Process -FilePath $installer -PassThru -Wait", "windows-install-no-tree-wait",
+    ),
+    "windows-install-no-marker": ("install.ps1", "    Set-RavenAppMarker Write", "", "windows-install-marker-write"),
+    "windows-install-no-manifest-cap": (
+        "install.ps1", "Save-RavenDownload $manifestUrl $manifestPath 65536",
+        "Save-RavenDownload $manifestUrl $manifestPath 131072", "windows-install-manifest-limit",
+    ),
+    "windows-install-no-artifact-cap": (
+        "install.ps1", "Save-RavenDownload $artifact.url $installer $artifact.size",
+        "Save-RavenDownload $artifact.url $installer ($artifact.size + 1)", "windows-install-oversized",
+    ),
+    "windows-install-no-connect-timeout": ("install.ps1", "--connect-timeout 10 ", "", "windows-install-download-options"),
+    "windows-install-no-transfer-timeout": ("install.ps1", "--max-time 120 ", "", "windows-install-download-options"),
+    "windows-install-use-curl-config": ("install.ps1", "curl.exe -q ", "curl.exe ", "windows-install-download-options"),
+    "windows-install-allow-http": ("install.ps1", "$protocol = '=https'", "$protocol = '=http,https'", "windows-install-download-options"),
+    "windows-install-follow-redirects": ("install.ps1", "curl.exe -q ", "curl.exe -q --location ", "windows-install-download-options"),
+    "windows-install-accept-redirect": ("install.ps1", " -or $status -cne $expectedStatus", "", "windows-install-download-redirect"),
+    "windows-install-ignore-curl-exit": ("install.ps1", "$LASTEXITCODE -ne 0 -or ", "", "windows-install-download-curl-exit"),
+    "windows-skill-skip-decline-marker": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "[IO.File]::WriteAllText($declined, '')", "$null",
+        "windows-install-decline-write",
+    ),
+    "windows-skill-keep-decline-marker": (
+        "plugins/context-raven/skills/context-raven/SKILL.md", "Remove-Item -LiteralPath $declined", "$null",
+        "windows-install-decline-clear",
     ),
 }
 
@@ -54,9 +355,10 @@ def checkout(source, target, catalog):
     shutil.copyfile(catalog, target / ".agents/plugins/marketplace.json")
 
 
-def run(tree):
+def run(tree, windows_exe):
+    command = [windows_exe, "-NoProfile", "-File", "tests/windows.ps1"] if windows_exe else ["sh", "tests/run.sh"]
     return subprocess.run(
-        ["sh", "tests/run.sh"], cwd=tree, text=True, stdout=subprocess.PIPE,
+        command, cwd=tree, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, timeout=180, check=False,
     )
 
@@ -64,21 +366,23 @@ def run(tree):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cases", nargs="*", default=["all"])
 parser.add_argument("--catalog", type=Path, help="override the source marketplace for a copied tree")
+parser.add_argument("--windows-exe", help="run Windows mutations with this PowerShell executable on Windows")
 args = parser.parse_args()
 source = Path(__file__).resolve().parents[1]
 catalog = (args.catalog or source / ".agents/plugins/marketplace.json").resolve(strict=True)
-cases = MUTATIONS if args.cases == ["all"] else args.cases
+mutations = WINDOWS_MUTATIONS if args.windows_exe else MUTATIONS
+cases = mutations if args.cases == ["all"] else args.cases
 with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory:
     parent = Path(directory)
     pristine = parent / "control"
     checkout(source, pristine, catalog)
-    result = run(pristine)
+    result = run(pristine, args.windows_exe)
     print(result.stdout, end="", flush=True)
     if result.returncode:
         raise SystemExit("FAIL mutation control did not pass")
 
     for name in cases:
-        file, old, new, assertion = MUTATIONS[name]
+        file, old, new, assertion = mutations[name]
         tree = parent / name
         shutil.copytree(pristine, tree)
         path = tree / (file if "/" in file else f"{SCRIPT_DIR}/{file}")
@@ -89,7 +393,7 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
         path.write_text(mutated, encoding="utf-8")
-        result = run(tree)
+        result = run(tree, args.windows_exe)
         match = re.search(fr"FAIL {re.escape(assertion)}[^\r\n]*", result.stdout)
         if result.returncode != 1 or not match:
             print(result.stdout, end="", flush=True)

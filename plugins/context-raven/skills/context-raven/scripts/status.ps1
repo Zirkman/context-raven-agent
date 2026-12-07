@@ -1,5 +1,21 @@
 # CONTEXT_RAVEN_MIRROR overrides the mirror location for tests only.
 
+function Set-RavenAppMarker ([ValidateSet('Present', 'Write', 'Remove')] [string] $Action) {
+    if (!$env:APPDATA) {
+        if ($Action -eq 'Present') { return $false }
+        return
+    }
+    $marker = Join-Path $env:APPDATA 'context-raven-agent\app-installed'
+    if ($Action -eq 'Present') { return [IO.File]::Exists($marker) }
+    try {
+        if ($Action -eq 'Remove') { [IO.File]::Delete($marker) }
+        else {
+            [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($marker))
+            [IO.File]::WriteAllText($marker, '')
+        }
+    } catch { }
+}
+
 function Initialize-RavenNativePaths {
     if ('ContextRaven.NativePaths' -as [type]) { return }
     Add-Type -ErrorAction Stop -TypeDefinition @'
@@ -97,9 +113,13 @@ function Get-RavenVersion {
     return 'unknown'
 }
 
-function Get-RavenFolderStatus ([string] $Directory) {
-    if (!(Get-RavenProtocol)) {
+function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
+    if (!(Get-RavenExecutable)) {
+        Set-RavenAppMarker Remove
         return @{ Status = 'app-missing'; Root = ''; Message = 'Context Raven was not found. Download it at https://www.contextraven.com/download' }
+    }
+    if (!$Cached -or !(Set-RavenAppMarker Present)) {
+        Set-RavenAppMarker Write
     }
     $unknown = @{ Status = 'unknown'; Root = ''; Message = 'Start Context Raven to make the watched-folders list available.' }
     $mirrorPath = $env:CONTEXT_RAVEN_MIRROR
@@ -131,17 +151,19 @@ function Get-RavenFolderStatus ([string] $Directory) {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($args.Count -eq 1 -and $args[0] -eq '--help') {
-    'Usage: status.ps1 [directory]'
+    'Usage: status.ps1 [--cached] [directory]'
     exit 0
 }
+$cached = $args.Count -gt 0 -and $args[0] -eq '--cached'
+$directoryIndex = [int] $cached
 try {
-    if ($args.Count -gt 1) { throw 'Use one directory.' }
-    $directory = if ($args.Count) { Get-RavenDirectory $args[0] } else { Get-RavenDirectory '.' }
+    if ($args.Count -gt $directoryIndex + 1) { throw 'Use one directory.' }
+    $directory = if ($args.Count -gt $directoryIndex) { Get-RavenDirectory $args[$directoryIndex] } else { Get-RavenDirectory '.' }
 } catch {
     'status=unknown root='
     'Use an existing directory with a single-line path.'
     exit 2
 }
-$status = Get-RavenFolderStatus $directory
+$status = Get-RavenFolderStatus $directory -Cached:$cached
 "status=$($status.Status) root=$($status.Root)"
 $status.Message
