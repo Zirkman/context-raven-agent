@@ -36,6 +36,14 @@ MUTATIONS = {
     "auto-no-flag": ("auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0', ":", "auto-no-flag"),
     "auto-subdir": ("auto-watch.sh", '[ "$root" = "$dir" ] || exit 0', ":", "auto-subdir"),
     "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-second"),
+    "auto-watch-temp": ("auto-watch.sh", '"$temp_root"/*) exit 0 ;;', '"$temp_root"/*) ;;', "auto-temp"),
+    "auto-diagnostic-ignored": (
+        "auto-watch.sh", 'if [ ! -f "$config/auto-watch-diagnostic" ]; then', "if true; then", "auto-temp-diagnostic",
+    ),
+    "auto-diagnostic-enables": (
+        "auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0',
+        '[ -f "$config/auto-watch" ] || [ -f "$config/auto-watch-diagnostic" ] || exit 0', "auto-diagnostic-alone",
+    ),
     "hook-force-bash": (
         "plugins/context-raven/hooks/hooks.json", '"type": "command",',
         '"type": "command", "shell": "bash",', "hook-default-shell",

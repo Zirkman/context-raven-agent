@@ -221,6 +221,15 @@ equal auto-first 'Context Raven can ask to watch this project.' "$(cd "$work/pro
 equal auto-asked-file "$work/project" "$(cat "$config/asked")"
 equal auto-second '' "$(run_hook "$work/project")"
 equal auto-request-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+# Diagnostic mode widens an enabled hook to temp folders and never enables it alone.
+git init -q "$work/diag"
+rm "$config/auto-watch"
+touch "$config/auto-watch-diagnostic"
+equal auto-diagnostic-alone '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/diag")"
+touch "$config/auto-watch"
+equal auto-temp-diagnostic 'Context Raven can ask to watch this project.' \
+    "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/diag")"
+rm "$config/auto-watch-diagnostic"
 printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger'
 
 python3 "$fixtures/feedback_server.py" "$work/ready" "$work/requests" &
