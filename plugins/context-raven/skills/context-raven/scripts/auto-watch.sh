@@ -15,6 +15,12 @@ dir=$(raven_dir .) || exit 0
 root=$(git rev-parse --show-toplevel) || exit 0
 [ "$root" = "$dir" ] || exit 0
 raven_watchable_dir "$dir" || exit 0
+# Throwaway repositories (an agent's scratchpad, a test fixture) live under temp folders.
+# Watching one would leave a folder in the app that disappears on the next cleanup.
+temp_roots=${CONTEXT_RAVEN_TEMP_ROOTS-"/tmp /private/tmp /var/folders /private/var/folders ${TMPDIR%/}"}
+for temp_root in $temp_roots; do
+    case "$dir/" in "$temp_root"/*) exit 0 ;; esac
+done
 status=$(raven_status_main "$dir")
 case "$status" in 'status=not-watched '*) ;; *) exit 0 ;; esac
 

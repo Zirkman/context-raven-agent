@@ -193,6 +193,8 @@ git init -q "$work/a/b"
 mkdir "$work/project/child"
 export XDG_CONFIG_HOME="$work/hook-config"
 config="$XDG_CONFIG_HOME/context-raven-agent"
+# The test tree itself lives in a temp folder; name a root nothing is under, except in auto-temp.
+export CONTEXT_RAVEN_TEMP_ROOTS=/nonexistent-temp-root
 run_hook() { (cd "$1" && "$scripts/auto-watch.sh"); }
 equal auto-no-flag '' "$(run_hook "$work/project")"
 [ ! -e "$config" ] || fail 'auto-no-flag created state'
@@ -207,6 +209,7 @@ equal auto-watched '' "$(run_hook "$work/a/b")"
 equal auto-inside '' "$(git init -q "$work/a/b/child" && run_hook "$work/a/b/child")"
 equal auto-unknown '' "$(CONTEXT_RAVEN_MIRROR="$work/absent" run_hook "$work/project")"
 equal auto-app-missing '' "$(RAVEN_TEST_KERNEL=Linux run_hook "$work/project")"
+equal auto-temp '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/project")"
 [ ! -e "$OPENER_LOG" ] && [ ! -e "$config/asked" ] || fail 'auto-ineligible left a request'
 hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' \
     "$repo/plugins/context-raven/hooks/hooks.json")
