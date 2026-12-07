@@ -128,13 +128,17 @@ the file may not open because its folder is unwatched.
 
 ## Auto-watch at session start
 
-The Claude Code hook starts disabled on macOS. Run the line for the desired action.
+The Claude Code hook starts disabled on macOS. It skips projects in temp folders.
+Diagnostic mode also watches those, such as agents' scratch repositories. Turn it
+on only when the user explicitly asks. Run the line for the desired action.
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
 mkdir -p "$config"
 touch "$config/auto-watch"    # Enable
-rm -f "$config/auto-watch"   # Disable
+rm -f "$config/auto-watch"*   # Disable, diagnostic mode included
+touch "$config/auto-watch" "$config/auto-watch-diagnostic"   # Diagnostic mode on
+rm -f "$config/auto-watch-diagnostic"   # Diagnostic mode off
 ```
 
-The hook records each Git project root it asks the app about in `asked`. The app still asks for approval.
+The hook records each Git project root it asks the app about in `asked`.
 Codex users can add a `SessionStart` hook in `~/.codex/hooks.json` using the README entry.

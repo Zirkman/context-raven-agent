@@ -68,7 +68,8 @@ For a release, bump `version` in both `plugin.json` files together.
 
 Auto-watch starts disabled. The [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md)
 shows how to enable it in Claude Code on macOS. The hook stores the roots it
-has asked about in a local file.
+has asked about in a local file. It skips projects in temp folders unless you
+turn on diagnostic mode, which also watches agents' scratch repositories.
 
 Codex does not run plugin hooks. On macOS, merge this `SessionStart` entry into
 `~/.codex/hooks.json`, replace the example path with the installed script's
