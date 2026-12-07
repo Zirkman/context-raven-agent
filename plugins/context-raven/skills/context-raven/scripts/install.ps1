@@ -125,6 +125,11 @@ try {
     if ($null -ne $signatureStatus) { "signature=$signatureStatus" }
     exit 1
 } finally {
-    if ($work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    # Setup's image stays locked for a moment after it exits (mapping, antivirus scan): retry for
+    # up to 10 s, or each attempt leaves the 18 MB installer in %TEMP% (measured on Windows 11).
+    for ($attempt = 0; $work -and $attempt -lt 20 -and (Test-Path -LiteralPath $work); $attempt++) {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $work) { Start-Sleep -Milliseconds 500 }
+    }
 }
 exit 0

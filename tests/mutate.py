@@ -347,7 +347,7 @@ WINDOWS_MUTATIONS = {
     "windows-install-allow-http": ("install.ps1", "$protocol = '=https'", "$protocol = '=http,https'", "windows-install-download-options"),
     "windows-install-follow-redirects": ("install.ps1", "curl.exe -q ", "curl.exe -q --location ", "windows-install-download-options"),
     "windows-install-accept-redirect": ("install.ps1", " -or $status -cne $expectedStatus", "", "windows-install-download-redirect"),
-    "windows-install-ignore-curl-exit": ("install.ps1", "$LASTEXITCODE -ne 0 -or ", "", "windows-install-download-curl-exit"),
+    "windows-install-ignore-curl-exit": ("install.ps1", "$LASTEXITCODE -ne 0 -or ", "", "windows-install-manifest-limit"),
     "windows-skill-skip-decline-marker": (
         "plugins/context-raven/skills/context-raven/SKILL.md", "[IO.File]::WriteAllText($declined, '')", "$null",
         "windows-install-decline-write",
