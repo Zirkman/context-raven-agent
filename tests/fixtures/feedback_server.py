@@ -4,6 +4,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -56,7 +57,11 @@ ready, requests = map(Path, sys.argv[1:])
 with HTTPServer(("127.0.0.1", 0), Handler) as server:
     server.stopping = False
     server.timeout = 1
-    ready.write_text(str(server.server_port), encoding="utf-8")
+    # Publish the port atomically: a reader polling for the file must never see it half-written
+    # or still open (Windows raises a sharing violation on ReadAllText otherwise).
+    partial = ready.with_name(ready.name + ".partial")
+    partial.write_text(str(server.server_port), encoding="utf-8")
+    os.replace(partial, ready)
     deadline = time.monotonic() + 120
     while not server.stopping and time.monotonic() < deadline:
         server.handle_request()

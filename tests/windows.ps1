@@ -151,13 +151,15 @@ try {
         $ready = Join-Path $work 'port'
         $RequestLog = Join-Path $work 'requests'
         $serverArgs = '"{0}" "{1}" "{2}"' -f $server, $ready, $RequestLog
-        $child = Microsoft.PowerShell.Management\Start-Process -FilePath $python -ArgumentList $serverArgs -PassThru
+        # Hidden: a visible console window pops up on the owner's desktop for every run.
+        $child = Microsoft.PowerShell.Management\Start-Process -FilePath $python -ArgumentList $serverArgs -PassThru -WindowStyle Hidden
+        # Owned from the moment it exists, so cleanup stops it even if the port read below fails.
+        $ownServer = $true
         for ($i = 0; $i -lt 50 -and !(Test-Path -LiteralPath $ready); $i++) {
             if ($child.HasExited) { throw 'FAIL Windows loopback server exited before binding.' }
             Start-Sleep -Milliseconds 100
         }
         $Endpoint = 'http://127.0.0.1:' + [IO.File]::ReadAllText($ready)
-        $ownServer = $true
     }
 
     $fixtureState.installed = $true
@@ -447,8 +449,8 @@ try {
     $env:CONTEXT_RAVEN_MANIFEST_URL = $previousManifest
     $env:CONTEXT_RAVEN_TEST = $previousTest
     if ($ownServer) {
-        & curl.exe -q --silent --noproxy '*' --max-time 2 "$Endpoint/stop" | Out-Null
-        [void] $child.WaitForExit(3000)
+        if ($Endpoint) { & curl.exe -q --silent --noproxy '*' --max-time 2 "$Endpoint/stop" | Out-Null }
+        if (!$child.WaitForExit(3000)) { $child.Kill(); [void] $child.WaitForExit(3000) }
         $child.Dispose()
     }
     if ($link) { [IO.Directory]::Delete($link) }
