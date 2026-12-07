@@ -23,6 +23,7 @@ try {
         Start-Process -FilePath $file.FullName -ErrorAction Stop
     }
 } catch {
+    Set-RavenAppMarker Remove
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 }

@@ -26,6 +26,7 @@ first() { sed -n '1p'; }
 export HOME="$work/home"
 export XDG_CONFIG_HOME="$work/config"
 export CONTEXT_RAVEN_MIRROR="$work/mirror.json"
+export CONTEXT_RAVEN_INSTALL_DIR="$work/system-applications"
 export OPENER_LOG="$work/opener"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
@@ -36,6 +37,7 @@ for command in open xdg-open; do
 #!/bin/sh
 case "${1-}" in -Ra) exit 0 ;; esac
 printf '%s\n' "${0##*/}" "$@" >> "$OPENER_LOG"
+[ "${RAVEN_TEST_HANDOFF_FAIL:-}" != 1 ]
 STUB
 done
 cat > "$work/bin/uname" <<'STUB'
@@ -155,9 +157,41 @@ equal open-linux-other-app 1 "$code"
 [ ! -e "$OPENER_LOG" ] || fail 'open dispatched a refused path'
 printf '%s\n' 'PASS watch URL, refusals, reveal and file handoff'
 
+marker="$XDG_CONFIG_HOME/context-raven-agent/app-installed"
+status "$work" >/dev/null
+[ -f "$marker" ] || fail status-marker-write
+touch -t 200001010000 "$marker"
+marker_time=$(LC_ALL=C ls -l "$marker")
+equal status-uses-marker 'status=not-watched root=' \
+    "$("$scripts/status.sh" --cached "$work" | first)"
+equal status-uses-marker-mtime "$marker_time" "$(LC_ALL=C ls -l "$marker")"
+rmdir "$HOME/Applications/Context Raven.app"
+equal status-stale-marker 'status=app-missing root=' \
+    "$("$scripts/status.sh" --cached "$work" | first)"
+[ ! -e "$marker" ] || fail status-stale-marker-removal
+# The uncached control finds the app through the slow lookup even without a bundle in either path.
+equal status-uncached-lookup 'status=not-watched root=' "$(status "$work")"
+mkdir "$HOME/Applications/Context Raven.app"
+code=0
+RAVEN_TEST_HANDOFF_FAIL=1 "$scripts/open.sh" "$note" >/dev/null 2>&1 || code=$?
+equal open-failed-handoff 1 "$code"
+[ ! -e "$marker" ] || fail open-marker-remove
+equal status-after-failed-handoff 'status=app-missing root=' \
+    "$(RAVEN_TEST_KERNEL=Linux "$scripts/status.sh" --cached "$work" | first)"
+status "$work" >/dev/null
+code=0
+RAVEN_TEST_HANDOFF_FAIL=1 "$scripts/watch.sh" "$special" >/dev/null 2>&1 || code=$?
+equal watch-failed-handoff 1 "$code"
+[ ! -e "$marker" ] || fail watch-marker-remove
+rm "$OPENER_LOG"
+printf '%s\n' 'PASS installed marker write, reuse and invalidation'
+
+sh "$repo/tests/install.sh" "$scripts" "$work" || exit "$?"
+
 git init -q "$work/project"
 git init -q "$work/a/b"
 mkdir "$work/project/child"
+export XDG_CONFIG_HOME="$work/hook-config"
 config="$XDG_CONFIG_HOME/context-raven-agent"
 run_hook() { (cd "$1" && "$scripts/auto-watch.sh"); }
 equal auto-no-flag '' "$(run_hook "$work/project")"

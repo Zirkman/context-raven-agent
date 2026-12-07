@@ -6,6 +6,15 @@ raven_nl='
 raven_app='Context Raven'
 raven_download='https://www.contextraven.com/download'
 
+raven_app_marker() (
+    marker="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent/app-installed"
+    case "$1" in
+        present) [ -f "$marker" ] ;;
+        write) (umask 077; mkdir -p "${marker%/*}" && touch "$marker") 2>/dev/null ;;
+        remove) rm -f "$marker" 2>/dev/null ;;
+    esac
+)
+
 raven_dir() (
     CDPATH='' cd -P -- "$1" || exit 1
     physical=$(pwd -P && printf '.') || exit 1
@@ -25,7 +34,7 @@ raven_watchable_dir() {
 }
 
 raven_bundle() {
-    for bundle in "/Applications/$raven_app.app" "$HOME/Applications/$raven_app.app"; do
+    for bundle in "${CONTEXT_RAVEN_INSTALL_DIR:-/Applications}/$raven_app.app" "$HOME/Applications/$raven_app.app"; do
         if [ -d "$bundle" ]; then
             printf '%s\n' "$bundle"
             return
@@ -41,7 +50,10 @@ raven_linux_handler() {
 
 raven_app_installed() {
     case "$(uname -s)" in
-        Darwin) raven_bundle >/dev/null || open -Ra "$raven_app" >/dev/null 2>&1 ;;
+        Darwin)
+            raven_bundle >/dev/null ||
+                { [ "${1-}" != --cached ] && open -Ra "$raven_app" >/dev/null 2>&1; }
+            ;;
         *) raven_linux_handler >/dev/null ;;
     esac
 }
@@ -144,6 +156,10 @@ raven_json() {
                 if (scope == "mirror" && (key == "version" || key == "folders")) child = key
                 if (scope == "feedback" && (key == "success" || key == "message")) child = key
                 if (scope == "folder" && key == "path") { child = key; has_path = 1 }
+                if (scope == "installer-manifest" && key == "platforms") child = "platforms"
+                if (scope == "platforms" && key == dir) child = "artifact"
+                if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
+                if (child != "" && mode == "installer-manifest" && seen[child]++) return 0
                 if (!value(child, depth + 1)) return 0
                 if (take("}")) return scope != "folder" || has_path
             } while (take(","))
@@ -164,6 +180,23 @@ raven_json() {
             c = substr(json, pos, 1)
             if (scope == "mirror" || scope == "folder" || scope == "feedback")
                 return take("{") && object_value(scope, depth)
+            if (scope == "installer-manifest" || scope == "platforms" || scope == "artifact")
+                return take("{") && object_value(scope, depth)
+            if (scope ~ /^artifact-/ && scope != "artifact-size") {
+                s = string_value()
+                if (invalid || string_has_nul || s ~ /[[:space:][:cntrl:]]/) return 0
+                if (scope == "artifact-url" && s == "") return 0
+                if (scope == "artifact-sha256" && (length(s) != 64 || s !~ /^[[:xdigit:]]+$/)) return 0
+                if (scope == "artifact-version" && s !~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$/) return 0
+                manifest[scope] = s
+                return 1
+            }
+            if (scope == "artifact-size") {
+                if (!match(substr(json, pos), /^[1-9][0-9]*/)) return 0
+                manifest[scope] = substr(json, pos, RLENGTH)
+                pos += RLENGTH
+                return 1
+            }
             if (scope == "folders") {
                 if (!take("[") || !array_value(scope, depth)) return 0
                 has_folders = 1
@@ -204,6 +237,11 @@ raven_json() {
             if (mode == "mirror") {
                 if (!has_version || !has_folders) exit 1
                 printf "status=%s root=%s\n", state, matched
+            } else if (mode == "installer-manifest") {
+                if (!("artifact-url" in manifest) || !("artifact-sha256" in manifest) ||
+                    !("artifact-size" in manifest) || !("artifact-version" in manifest)) exit 1
+                printf "%s %s %s %s\n", manifest["artifact-url"], tolower(manifest["artifact-sha256"]),
+                    manifest["artifact-size"], manifest["artifact-version"]
             } else {
                 if (message != "") print message
                 else if (success) print "Feedback sent."
@@ -214,16 +252,24 @@ raven_json() {
 }
 
 raven_status_main() {
+    cached=false
     case "${1-}" in
-        --help) printf '%s\n' 'Usage: status.sh [directory]'; return 0 ;;
+        --help) printf '%s\n' 'Usage: status.sh [--cached] [directory]'; return 0 ;;
+        --cached) cached=true; shift ;;
     esac
     if [ "$#" -gt 1 ] || ! dir=$(raven_dir "${1-.}" 2>/dev/null); then
         printf '%s\n' 'status=unknown root=' 'Use an existing directory with a single-line path.'
         return 2
     fi
-    if ! raven_app_installed; then
+    lookup=
+    if "$cached" && raven_app_marker present; then lookup=--cached; fi
+    if ! raven_app_installed "$lookup"; then
+        raven_app_marker remove || :
         printf '%s\n' 'status=app-missing root=' "Context Raven was not found. Download it at $raven_download"
         return
+    fi
+    if [ -z "$lookup" ]; then
+        raven_app_marker write || :
     fi
     mirror=${CONTEXT_RAVEN_MIRROR:-"$HOME/Library/Application Support/com.contextraven.desktop/watched-folders.json"}
     if [ "$(uname -s)" != Darwin ] && [ -z "${CONTEXT_RAVEN_MIRROR:-}" ]; then

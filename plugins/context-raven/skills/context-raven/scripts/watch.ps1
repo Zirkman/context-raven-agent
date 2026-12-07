@@ -41,7 +41,7 @@ try {
     exit 2
 }
 
-$status = Get-RavenFolderStatus $directory
+$status = Get-RavenFolderStatus $directory -Cached
 if (!$reveal -and $status.Status -in @('watched', 'inside')) {
     $status.Message
     exit 0
@@ -57,5 +57,9 @@ foreach ($byte in [Text.Encoding]::UTF8.GetBytes($directory)) {
 $url = 'contextraven://watch?path=' + $encoded.ToString()
 if ($printUrl) { $url; exit 0 }
 try { Start-Process -FilePath $url -ErrorAction Stop }
-catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+catch {
+    Set-RavenAppMarker Remove
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
 'Context Raven will ask before adding a new eligible folder.'

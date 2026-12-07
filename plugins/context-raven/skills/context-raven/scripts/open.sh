@@ -14,15 +14,21 @@ fi
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
-case "$(uname -s)" in
-    Darwin) open -a "$raven_app" "$file" ;;
-    *)
-        handler=$(raven_linux_handler) || exit 1
-        mime=$(xdg-mime query filetype "$file") || exit 1
-        if [ "$handler" != "$(xdg-mime query default "$mime")" ]; then
-            printf '%s\n' 'Context Raven is not the default app for this file type.' >&2
-            exit 1
-        fi
-        xdg-open "$file"
-        ;;
-esac
+handoff() {
+    case "$(uname -s)" in
+        Darwin) open -a "$raven_app" "$file" ;;
+        *)
+            handler=$(raven_linux_handler) || return 1
+            mime=$(xdg-mime query filetype "$file") || return 1
+            if [ "$handler" != "$(xdg-mime query default "$mime")" ]; then
+                printf '%s\n' 'Context Raven is not the default app for this file type.' >&2
+                return 1
+            fi
+            xdg-open "$file"
+            ;;
+    esac
+}
+if ! handoff; then
+    raven_app_marker remove || :
+    exit 1
+fi

@@ -40,7 +40,7 @@ if ! raven_watchable_dir "$dir"; then
     printf '%s\n' 'Choose a local folder below the filesystem root and outside the home folder itself.' >&2
     exit 2
 fi
-status=$(raven_status_main "$dir")
+status=$(raven_status_main --cached "$dir")
 case "$status" in
     'status=watched '*|'status=inside '*)
         if ! "$reveal"; then
@@ -66,8 +66,14 @@ if "$print_url"; then
     printf '%s\n' "$url"
     exit 0
 fi
-case "$(uname -s)" in
-    Darwin) open "$url" || exit 1 ;;
-    *) xdg-open "$url" || exit 1 ;;
-esac
+handoff() {
+    case "$(uname -s)" in
+        Darwin) open "$url" ;;
+        *) xdg-open "$url" ;;
+    esac
+}
+if ! handoff; then
+    raven_app_marker remove || :
+    exit 1
+fi
 printf '%s\n' 'Context Raven will ask before adding a new eligible folder.'

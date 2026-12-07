@@ -26,7 +26,11 @@ codex plugin marketplace add Zirkman/context-raven-agent
 codex plugin add context-raven@context-raven
 ```
 
-Start a new session after installing.
+Install the plugin in your client and start a new session. If the app is
+missing, the agent offers to install it the first time you check or watch a
+folder, open a file, or receive a local file for review. The agent runs the
+installer after you confirm. The plugin offers installers for Apple silicon
+Macs, Windows x64, and Windows 11 on ARM.
 
 ## Cloud vault (optional)
 
