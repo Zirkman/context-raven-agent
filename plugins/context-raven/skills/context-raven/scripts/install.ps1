@@ -48,13 +48,19 @@ function Test-RavenPublisher ($Certificate) {
 }
 
 # CIM reports the CPU architecture even if PowerShell itself runs under emulation.
+$supportedArchitectures = @(9)
 try {
     $processors = @()
     if ($env:OS -eq 'Windows_NT' -and [Environment]::Is64BitOperatingSystem) {
         $processors = @(Get-CimInstance Win32_Processor -ErrorAction Stop)
+        if ($processors.Count -and $processors.Architecture -contains 12) {
+            # Windows 11 on ARM can run the same x64 installer.
+            $build = [int] (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
+            if ($build -ge 22000) { $supportedArchitectures += 12 }
+        }
     }
 } catch { $processors = @() }
-if (!$processors.Count -or @($processors | Where-Object Architecture -ne 9).Count) {
+if (!$processors.Count -or @($processors | Where-Object { $_.Architecture -notin $supportedArchitectures }).Count) {
     'result=unsupported'
     'No Context Raven desktop installer is available for this platform.'
     'https://www.contextraven.com/download'

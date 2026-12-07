@@ -30,7 +30,7 @@ Install the plugin in your client and start a new session. If the app is
 missing, the agent offers to install it the first time you check or watch a
 folder, open a file, or receive a local file for review. The agent runs the
 installer after you confirm. The plugin offers installers for Apple silicon
-Macs and x64 Windows.
+Macs, Windows x64, and Windows 11 on ARM.
 
 ## Cloud vault (optional)
 

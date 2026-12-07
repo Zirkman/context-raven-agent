@@ -1,5 +1,6 @@
 param([string] $Endpoint, [string] $RequestLog)
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $scripts = Join-Path $PSScriptRoot '../plugins/context-raven/skills/context-raven/scripts'
 foreach ($file in Get-ChildItem -LiteralPath $scripts -Filter '*.ps1') {
@@ -63,6 +64,9 @@ function Start-Process {
 function Get-CimInstance {
     param([string] $ClassName, [string] $ErrorAction = 'Stop')
     if ($ClassName -eq 'Win32_Processor') { return [pscustomobject] @{ Architecture = $fixtureState.processor } }
+    if ($ClassName -eq 'Win32_OperatingSystem' -and $null -ne $fixtureState.osBuild) {
+        return [pscustomobject] @{ BuildNumber = $fixtureState.osBuild }
+    }
     CimCmdlets\Get-CimInstance -ClassName $ClassName -ErrorAction $ErrorAction
 }
 function Get-AuthenticodeSignature {
@@ -114,19 +118,38 @@ function Assert-InstallRefusal ($Label, $Reason, $ExitCode, $Output, $Handoffs, 
     Assert-Equal "$Label-marker" $false ([IO.File]::Exists($marker))
 }
 
+function Get-ExpectedWatchUrl ([string] $Path) {
+    'contextraven://watch?path=' + [regex]::Replace($Path, '[^A-Za-z0-9._~-]+', {
+        param($Match)
+        ([Text.Encoding]::UTF8.GetBytes($Match.Value) | ForEach-Object { '%{0:X2}' -f $_ }) -join ''
+    })
+}
+
+function Invoke-Feedback {
+    # API responses can omit message. Exercise the script with PowerShell's normal property access.
+    Set-StrictMode -Off
+    & "$scripts/feedback.ps1" @args
+}
+
 $work = Join-Path ([IO.Path]::GetTempPath()) "context-raven-windows-$([Guid]::NewGuid())"
 $previousMirror = $env:CONTEXT_RAVEN_MIRROR
 $previousAppData = $env:APPDATA
 $previousManifest = $env:CONTEXT_RAVEN_MANIFEST_URL
 $previousTest = $env:CONTEXT_RAVEN_TEST
 $ownServer = $false
+$link = $null
 [void] [IO.Directory]::CreateDirectory($work)
 try {
+    $python = Get-Command python.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -notlike '*\WindowsApps\*' } |
+        Select-Object -First 1 -ExpandProperty Source
+    if (!$python) { throw 'FAIL Windows tests require python.exe outside WindowsApps.' }
+    $fixtureState.realCurl = Get-Command curl.exe -CommandType Application -ErrorAction Stop |
+        Select-Object -First 1 -ExpandProperty Source
     if (!$Endpoint) {
         $server = Join-Path $PSScriptRoot 'fixtures/feedback_server.py'
         $ready = Join-Path $work 'port'
         $RequestLog = Join-Path $work 'requests'
-        $python = (Get-Command python.exe -CommandType Application).Source
         $serverArgs = '"{0}" "{1}" "{2}"' -f $server, $ready, $RequestLog
         $child = Microsoft.PowerShell.Management\Start-Process -FilePath $python -ArgumentList $serverArgs -PassThru
         for ($i = 0; $i -lt 50 -and !(Test-Path -LiteralPath $ready); $i++) {
@@ -140,6 +163,7 @@ try {
     $fixtureState.installed = $true
     $fixtureState.handoffFails = $false
     $fixtureState.processor = 9
+    $fixtureState.osBuild = $null
     $fixtureState.signature = 'NotSigned'
     $fixtureState.signerSubject = $null
     $fixtureState.signerName = $null
@@ -148,8 +172,8 @@ try {
     $fixtureState.downloadArguments = [Collections.Generic.List[object]]::new()
     $fixtureState.curlFixtureStatus = '200'
     $fixtureState.curlFixtureExit = 0
-    $fixtureState.realCurl = (Get-Command curl.exe -CommandType Application -ErrorAction Stop).Source
     $fixtureState.installerExit = 0
+    $fixtureState.installerProcess = $null
     $env:APPDATA = Join-Path $work 'appdata'
     $marker = Join-Path $env:APPDATA 'context-raven-agent/app-installed'
     $declineCommands = @{}
@@ -208,10 +232,10 @@ try {
     [IO.File]::WriteAllText($fixtureState.testExe, 'registered application fixture')
 
     $special = (New-Item -ItemType Directory -Path (Join-Path $work (([char]0xDA).ToString() + ([char]0x10D).ToString() + "ty 2026 #&%+ '"))).FullName
-    $url = 'contextraven://watch?path=' + [uri]::EscapeDataString($special)
+    $url = Get-ExpectedWatchUrl $special
     Assert-Equal watch-url $url (& "$scripts/watch.ps1" --print-url $special)
     Assert-Equal watch-covered 'This folder is watched.' (& "$scripts/watch.ps1" --print-url $watched)
-    Assert-Equal watch-reveal ('contextraven://watch?path=' + [uri]::EscapeDataString($watched)) (& "$scripts/watch.ps1" --print-url --reveal $watched)
+    Assert-Equal watch-reveal (Get-ExpectedWatchUrl $watched) (& "$scripts/watch.ps1" --print-url --reveal $watched)
     Assert-Equal watch-preview-only 0 $fixtureState.handoffs.Count
     & "$scripts/watch.ps1" $special | Out-Null
     Assert-Equal watch-handoff $url $fixtureState.handoffs[0].FilePath
@@ -243,14 +267,14 @@ try {
     [IO.File]::WriteAllText($fixture, 'installer fixture')
     $fixtureState.installerFixture = $fixture
     $fixtureState.manifestPath = Join-Path $work 'downloads.json'
-    $env:CONTEXT_RAVEN_MANIFEST_URL = ([uri] $manifestPath).AbsoluteUri
+    $env:CONTEXT_RAVEN_MANIFEST_URL = ([uri] $fixtureState.manifestPath).AbsoluteUri
     $env:CONTEXT_RAVEN_TEST = '1'
     $size = (Get-Item -LiteralPath $fixture).Length
     $hash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
     $artifact = @{ url = ([uri] $fixture).AbsoluteUri; size = $size; sha256 = $hash; version = '0.1.13' }
     function Write-InstallFixture ($Entry) {
         @{ version = '0.1.13'; platforms = @{ 'windows-x86_64' = $Entry } } |
-            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fixtureState.manifestPath -Encoding UTF8
     }
     Write-InstallFixture $artifact
     $output = @(& "$scripts/install.ps1")
@@ -262,15 +286,10 @@ try {
     $output = @(& "$scripts/install.ps1" --yes)
     Assert-InstallRefusal windows-install-local-artifact 'result=refused reason=host' $LASTEXITCODE $output 2 0 1
     $fixtureState.downloadAttempts = 0
-    $env:CONTEXT_RAVEN_MANIFEST_URL = ([uri] $manifestPath).AbsoluteUri
+    $env:CONTEXT_RAVEN_MANIFEST_URL = ([uri] $fixtureState.manifestPath).AbsoluteUri
     $env:CONTEXT_RAVEN_TEST = '1'
-    $fixtureState.processor = 12
-    $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-arm 'result=unsupported' $LASTEXITCODE $output 2 0 0
-    Assert-Equal windows-install-arm-link 'https://www.contextraven.com/download' $output[-1]
-    $fixtureState.processor = 9
 
-    [IO.File]::AppendAllText($manifestPath, (' ' * 65536))
+    [IO.File]::AppendAllText($fixtureState.manifestPath, (' ' * 65536))
     $output = @(& "$scripts/install.ps1" --yes)
     Assert-InstallRefusal windows-install-manifest-limit 'result=refused reason=download' $LASTEXITCODE $output 2 0 0
     foreach ($case in @('checksum', 'size', 'oversized', 'lookalike', 'embedded', 'traversal', 'missing', 'wrong-type')) {
@@ -370,20 +389,46 @@ try {
     Assert-InstallerCurlOptions $fixtureState.downloadArguments[0] 65536 $trustedManifest
     Assert-InstallerCurlOptions $fixtureState.downloadArguments[1] $size $trustedInstaller
 
+    Remove-Item -LiteralPath $marker
+    $handoffs = $fixtureState.handoffs.Count
+    $signatureChecks = $fixtureState.signatureChecks
+    $downloads = $fixtureState.downloadAttempts
+    $fixtureState.processor = 12
+    $fixtureState.osBuild = '19045'
+    $output = @(& "$scripts/install.ps1" --yes)
+    Assert-InstallRefusal windows-install-arm64-windows10 'result=unsupported' $LASTEXITCODE $output $handoffs $signatureChecks $downloads
+    Assert-Equal windows-install-arm64-windows10-link 'https://www.contextraven.com/download' $output[-1]
+
+    $fixtureState.processor = 0
+    $fixtureState.osBuild = '22631'
+    $output = @(& "$scripts/install.ps1" --yes)
+    Assert-InstallRefusal windows-install-x86 'result=unsupported' $LASTEXITCODE $output $handoffs $signatureChecks $downloads
+
+    $fixtureState.processor = 12
+    $fixtureState.downloadArguments.Clear()
+    $output = @(& "$scripts/install.ps1" --yes)
+    $exitCode = $LASTEXITCODE
+    Assert-Equal windows-install-arm64-windows11 'result=installed version=0.1.13' $output[0]
+    Assert-Equal windows-install-arm64-windows11-exit 0 $exitCode
+    Assert-Equal windows-install-arm64-windows11-download-count 2 $fixtureState.downloadArguments.Count
+    Assert-InstallerCurlOptions $fixtureState.downloadArguments[0] 65536 $trustedManifest
+    Assert-InstallerCurlOptions $fixtureState.downloadArguments[1] $size $trustedInstaller
+    $fixtureState.osBuild = $null
+
     $fixtureState.installed = $false
     $email = 'tester@example.invalid'
     $message = '@' + $file
     $image = Join-Path $work 'image ,; name.png'
     [IO.File]::WriteAllBytes($image, [byte[]] (137, 80, 78, 71, 13, 10, 26, 10))
-    $preview = & "$scripts/feedback.ps1" --message $message --email $email --image $image --endpoint "$Endpoint/windows-preview/200"
+    $preview = Invoke-Feedback --message $message --email $email --image $image --endpoint "$Endpoint/windows-preview/200"
     Assert-Equal feedback-preview-exit 3 $LASTEXITCODE
     if ($preview -cnotcontains $message -or $preview -cnotcontains 'Version: not installed') {
         throw 'FAIL Windows feedback preview literal message and version'
     }
-    $response = & "$scripts/feedback.ps1" --yes --message $message --email $email --image $image --endpoint "$Endpoint/windows-send/200"
+    $response = Invoke-Feedback --yes --message $message --email $email --image $image --endpoint "$Endpoint/windows-send/200"
     Assert-Equal feedback-send 0 $LASTEXITCODE
     Assert-Equal feedback-http 'HTTP 200' $response[0]
-    $response = & "$scripts/feedback.ps1" --yes --message $message --email $email --endpoint "$Endpoint/windows-rate/429"
+    $response = Invoke-Feedback --yes --message $message --email $email --endpoint "$Endpoint/windows-rate/429"
     Assert-Equal feedback-rate-exit 1 $LASTEXITCODE
     if ($response -cnotcontains 'Please try again later.') { throw 'FAIL Windows feedback rate message' }
 
@@ -393,7 +438,6 @@ try {
     $send = @($requests | Where-Object path -eq '/windows-send/200')
     Assert-Equal feedback-send-count 1 $send.Count
     $platform = (Get-CimInstance Win32_OperatingSystem).Caption
-    $python = (Get-Command python.exe -CommandType Application).Source
     & $python (Join-Path $PSScriptRoot 'fixtures/check_feedback.py') $RequestLog $platform $image $message 'not installed' '/windows-send/200'
     Assert-Equal feedback-fields 0 $LASTEXITCODE
     'PASS PowerShell filesystem, link dispatch, and loopback request checks'

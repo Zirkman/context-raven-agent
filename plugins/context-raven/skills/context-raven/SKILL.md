@@ -46,9 +46,9 @@ After an explicit yes, clear the decline marker and run the installer with a
 10-minute tool timeout. Never run two installers in parallel. In Codex, the
 installer needs network access and writes outside the workspace. If the sandbox
 blocks it, ask the user to approve running the installer outside the sandbox.
-Continue after `result=installed`. If `launched=false`, tell the user that the
-installed app could not launch. On refusal or an unsupported platform, relay the
-details and give the download link and any file path.
+The installer supports Apple silicon Macs, Windows x64, and Windows 11 on ARM.
+Continue after `result=installed`. If `launched=false`, tell the user the app could not launch.
+On refusal or an unsupported platform, relay the details and give the download link and any file path.
 
 Local folders work without a cloud account. Never ask for cloud sign-in for local work.
 If the user asks about sharing notes, other devices or the cloud vault, offer the

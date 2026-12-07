@@ -226,6 +226,10 @@ WINDOWS_MUTATIONS = {
     ),
     "windows-open-keep-marker": ("open.ps1", "    Set-RavenAppMarker Remove", "", "windows-open-marker-remove"),
     "windows-watch-keep-marker": ("watch.ps1", "    Set-RavenAppMarker Remove", "", "windows-watch-marker-remove"),
+    "windows-watch-unescaped-apostrophe": (
+        "watch.ps1", "if ($character -cmatch '^[A-Za-z0-9._~-]$')",
+        "if ($character -eq [char] 39 -or $character -cmatch '^[A-Za-z0-9._~-]$')", "watch-url",
+    ),
     "windows-install-no-consent": (
         "install.ps1", "if ($args.Count -ne 1 -or $args[0] -cne '--yes') {", "if ($false) {", "windows-install-consent",
     ),
@@ -258,9 +262,16 @@ WINDOWS_MUTATIONS = {
         "if (!(Test-RavenDownloadUrl $artifact.url) -and !$artifact.url.StartsWith('file:///')) {",
         "windows-install-local-artifact",
     ),
-    "windows-install-allow-arm": (
-        "install.ps1", "Where-Object Architecture -ne 9", "Where-Object { $_.Architecture -notin @(9, 12) }",
-        "windows-install-arm",
+    "windows-install-reject-arm64": (
+        "install.ps1", "if ($build -ge 22000) { $supportedArchitectures += 12 }", "",
+        "windows-install-arm64-windows11",
+    ),
+    "windows-install-ignore-arm64-build": (
+        "install.ps1", "$build -ge 22000", "$true", "windows-install-arm64-windows10",
+    ),
+    "windows-install-allow-x86": (
+        "install.ps1", "$supportedArchitectures = @(9)", "$supportedArchitectures = @(9, 0)",
+        "windows-install-x86",
     ),
     "windows-install-optional-version": (
         "install.ps1", """ -or
