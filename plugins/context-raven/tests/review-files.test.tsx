@@ -24,12 +24,18 @@ const REPORT = '/r/docs/review/2026-12-06-report.md'
 const SHOT = '/r/docs/review/shot.png'
 
 /** The engine beneath the plugin: which files exist, and every command the plugin ran. */
-function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = false) {
+function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = false, dirs: string[] = []) {
   const runs: string[][] = []
   const toasts: string[] = []
   const present = new Set(existing)
   on('tool.register', ($, e) => ({ value: { name: `mcp__context-raven__${(e as { name: string }).name}` } }) as never)
-  on('fs.exists', ($, e) => ({ value: present.has((e as { path: string }).path) }) as never)
+  on('fs.exists', ($, e) => ({ value: present.has((e as { path: string }).path) || dirs.includes((e as { path: string }).path) }) as never)
+  on('fs.stat', ($, e) => {
+    const path = (e as { path: string }).path
+    if (present.has(path)) return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false, realPath: path } } as never
+    if (dirs.includes(path)) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: path } } as never
+    throw new Error(`ENOENT: ${path}`)
+  })
   on('process.run', ($, e) => {
     runs.push([...((e as { argv: string[] }).argv)])
     return { value: { exitCode: failRaven && runs.length === 1 ? 1 : 0, stdout: '', stderr: '' } } as never
@@ -86,6 +92,15 @@ describe('offering', () => {
     await start($)
     expect(refused(await offer($, [M, item('/r/gone.md', 'Gone')]))).toBe(true)
     expect(refused(await offer($, [item('docs/review/x.md', 'Relative')]))).toBe(true)
+    const ui = await band($)
+    expect(await ui.find({ key: `file:${MOCK}` })).toBeUndefined()
+  })
+
+  test('a directory is not a file: offering one refuses the call, and nothing is offered', async ($, on) => {
+    // MUTATION: back to `$.fs.exists(path)` in serveOffer → the directory is offered, `refused` false.
+    world(on, [MOCK], false, ['/r/docs/review'])
+    await start($)
+    expect(refused(await offer($, [M, item('/r/docs/review', 'Folder')]))).toBe(true)
     const ui = await band($)
     expect(await ui.find({ key: `file:${MOCK}` })).toBeUndefined()
   })
@@ -202,6 +217,8 @@ describe('pure parts', () => {
   test('parseOffer: no label falls back to the file name; a bare string still works; a long label is cut', () => {
     expect(parseOffer({ files: [{ path: MOCK }] })).toEqual({ offered: [item(MOCK, '2026-12-06-mock.html')] })
     expect(parseOffer({ files: [REPORT] })).toEqual({ offered: [item(REPORT, '2026-12-06-report.md')] })
+    // MUTATION: baseName splitting on '/' only → the label is the whole Windows path, cut from the start.
+    expect(parseOffer({ files: ['C:\\Users\\ann\\review\\plan.md'] })).toEqual({ offered: [item('C:\\Users\\ann\\review\\plan.md', 'plan.md')] })
     const long = 'x'.repeat(MAX_LABEL + 10)
     const got = parseOffer({ files: [item(MOCK, long)] }) as { offered: { label: string }[] }
     expect(got.offered[0]?.label.length).toBe(MAX_LABEL)

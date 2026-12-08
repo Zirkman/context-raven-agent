@@ -102,7 +102,8 @@ export const parseOffer = (raw: unknown): { offered: Offered[] } | { error: stri
 export const addOffered = (list: Offered[], offered: Offered[]) =>
   [...list.filter(one => !offered.some(other => other.path === one.path)), ...offered].slice(-MAX_FILES)
 
-const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+/** The last segment of a POSIX or Windows path. */
+const baseName = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
 
 /** Button labels: each entry's label, numbered where the agent gave two the same one. */
 export const labelsFor = (list: Offered[]) =>
@@ -151,7 +152,11 @@ const serveOffer = async ($: EngineInterface, input: unknown) => {
   const parsed = parseOffer(input)
   if ('error' in parsed) return { deny: parsed.error }
   const missing: string[] = []
-  for (const { path } of parsed.offered) if (!(await $.fs.exists(path))) missing.push(path)
+  // A directory exists too, but the row promises a file to open, so only a regular file counts.
+  for (const { path } of parsed.offered) {
+    const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+    if (stat?.kind !== 'file') missing.push(path)
+  }
   if (missing.length > 0) return { deny: `Nothing was offered: no such file: ${missing.join(', ')}.` }
   const texts = parseTexts(input)
   if ('error' in texts) return { deny: `Nothing was offered: ${texts.error}` }
