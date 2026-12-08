@@ -52,7 +52,7 @@ to choose agents. Update with `npx skills update`.
 
 Install the plugin in your client and start a new session. If the app is
 missing, the agent offers to install it the first time you check or watch a
-folder, open a file, or receive a local file for review. The agent runs the
+folder or open a file. The agent runs the
 installer after you confirm. The plugin offers installers for Apple silicon
 Macs, Windows x64, and Windows 11 on ARM.
 
@@ -134,3 +134,5 @@ uses a loopback HTTP server. The Windows runtime checks need PowerShell on
 Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
 to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
+
+In Claude Code, the plugin can offer files in a **View:** row above the prompt. Select a file to open it, or hide the row.
