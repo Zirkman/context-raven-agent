@@ -1,4 +1,4 @@
-# Context Raven plugin for Claude Code and Codex
+# Context Raven plugin for AI coding agents
 
 The `context-raven` plugin teaches your coding agent to work with the
 [Context Raven desktop app](https://www.contextraven.com/download) on macOS and Windows:
@@ -25,6 +25,30 @@ claude plugin install context-raven@context-raven
 codex plugin marketplace add Zirkman/context-raven-agent
 codex plugin add context-raven@context-raven
 ```
+
+### Antigravity
+
+With the Antigravity command-line tool `agy`:
+
+```sh
+agy plugin install https://github.com/Zirkman/context-raven-agent/tree/main/plugins/context-raven
+```
+
+Antigravity converts the Claude Code plugin and installs it where the
+Antigravity app and CLI both read plugins. Run the same command to update.
+Automatic tracking at session start does not run in Antigravity.
+
+### Other agents
+
+Agents that read Agent Skills (Cursor, GitHub Copilot, OpenCode, Windsurf and
+others) get the skill through the `skills` CLI:
+
+```sh
+npx skills add Zirkman/context-raven-agent
+```
+
+It installs into the current project; add `-g` for your user and `-a <agent>`
+to choose agents. Update with `npx skills update`.
 
 Install the plugin in your client and start a new session. If the app is
 missing, the agent offers to install it the first time you check or watch a
