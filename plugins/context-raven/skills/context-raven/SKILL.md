@@ -65,9 +65,10 @@ in Context Raven, read `writing.md` in this skill's directory.
 
 ## Present a file for review
 
-After creating a file for review, run the app check above. If the app is missing,
-follow the installation offer rules. Give the file's path in your reply. Open a
-Markdown or HTML file in Context Raven only if the user asks.
+In Claude Code, offer a file for review with `mcp__context-raven__offer`, using
+an absolute path and a short label in the user's language. Give the path in your
+reply too. In other clients, give the path. Open a Markdown or HTML file in
+Context Raven only if the user asks.
 
 ## Watch a folder or show it in the app
 

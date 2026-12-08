@@ -88,9 +88,13 @@ for index, name in enumerate(names):
 assert len(versions) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", next(iter(versions))), "FAIL manifest-versions differ"
 assert not (repo / "plugins/context-raven/.mcp.json").exists()
 assert not (repo / "plugins/context-raven-cloud").exists(), "FAIL manifest-layout: the cloud vault is the standalone MCP server"
-hooks = read("plugins/context-raven/hooks/hooks.json")["hooks"]
+hook_config = read("plugins/context-raven/hooks/hooks.json")
+assert hook_config["modules"] == ["./register.tsx"], "FAIL hook-modules"
+hooks = hook_config["hooks"]
 assert list(hooks) == ["SessionStart"]
 hook = hooks["SessionStart"][0]["hooks"][0]
 assert hook["type"] == "command"
+expected_command = "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then sh \"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\"; fi\nexit 0\n: '\n'@ > $null"
+assert hooks["SessionStart"] == [{"matcher": "startup", "hooks": [{"type": "command", "command": expected_command}]}], "FAIL hook-session-start-changed"
 assert "shell" not in hook, "FAIL hook-default-shell must support native PowerShell"
 print(f"PASS manifest-layout and aligned plugin versions ({next(iter(versions))})")
