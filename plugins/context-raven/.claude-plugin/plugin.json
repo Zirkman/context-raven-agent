@@ -8,5 +8,6 @@
   "homepage": "https://www.contextraven.com",
   "types": "./types/index.d.ts",
   "license": "MIT",
-  "repository": "https://github.com/Zirkman/context-raven-agent"
+  "repository": "https://github.com/Zirkman/context-raven-agent",
+  "icon": "./.claude-plugin/icon.png"
 }
