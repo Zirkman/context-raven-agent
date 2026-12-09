@@ -127,6 +127,11 @@ the feedback by email. The request includes image filenames as attachment
 names. Project names, local paths and other file contents stay local unless
 you include them in the message or attachments.
 
+Besides feedback, the plugin's only network request downloads the app
+installer from downloads.contextraven.com, and only after you agree. It
+collects no usage data and no conversation content. Privacy policy:
+https://www.contextraven.com/privacy
+
 ## Local checks
 
 Run `tests/run.sh` with Python 3, Git and curl available. The feedback check
