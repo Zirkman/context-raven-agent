@@ -1,6 +1,6 @@
 # AGENTS.md — context-raven-agent
 
-Plugins for Claude Code and Codex that teach an agent to work with the Context Raven desktop app (https://www.contextraven.com). This repository only calls the app's public surfaces: the `contextraven://watch` link, the `watched-folders.json` mirror, and the feedback endpoint. The cloud vault is the standalone MCP server (https://www.contextraven.com/mcp), not a plugin.
+Plugins for Claude Code and Codex that teach an agent to work with the Context Raven desktop app (https://www.contextraven.com). This repository only calls the app's public surfaces: the `contextraven://watch` link, the `watched-folders.json` mirror, the feedback endpoint, and the public dashboard style guide (`GET https://api.contextraven.com/api/public/dashboard-style`). The cloud vault is the standalone MCP server (https://www.contextraven.com/mcp), not a plugin.
 
 Rules for contributors and agents:
 - Public repository: never commit secrets, personal paths, e-mail addresses or private data.

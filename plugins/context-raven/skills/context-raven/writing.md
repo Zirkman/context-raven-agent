@@ -28,6 +28,21 @@ The app saves only the lines the user changed, so your formatting survives as wr
 
 Context Raven shows a local `.html` file read-only in a sandboxed frame.
 
+**Before you write a dashboard-style page** (stats, charts, tables), download the style guide and
+follow it. It is public and needs no sign-in:
+
+```sh
+curl -fsSL https://api.contextraven.com/api/public/dashboard-style
+```
+
+(On Windows PowerShell use `curl.exe`.) The guide already contains the Context Raven kit (CSS and
+theme sync) inside its skeleton for a local file: copy the skeleton as it is and add your content.
+For the icon set, a full worked example and good/bad pairs, also fetch
+`https://api.contextraven.com/api/public/dashboard-style/examples`. If a fetch fails, use the rules
+below instead.
+
+The rules below are the short version, and they apply to every HTML page:
+
 - **One self-contained file:** inline CSS and JavaScript; the page should work offline.
 - **Light and dark:** define colours as CSS custom properties for both themes, selected by
   `@media (prefers-color-scheme: dark)` and by a `data-theme` attribute on `<html>`. The app
