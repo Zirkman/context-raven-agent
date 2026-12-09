@@ -141,3 +141,14 @@ to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
 
 In Claude Code, the plugin can offer files in a **View:** row above the prompt. Select a file to open it, or hide the row.
+
+### What the View: row runs and sends (Claude Code)
+
+The row is a Claude Code mod (`plugins/context-raven/hooks/register.tsx`). It:
+
+- registers one tool, `offer`, which the agent calls with an absolute file path and a short label;
+- adds a short paragraph to the system prompt that tells the agent when to use `offer`, only where Claude Code can draw the row;
+- keeps the offered paths and labels in the session's own state, nowhere else;
+- when you select a button, starts one program to open that file, with the path passed as a separate argument: on macOS `open -a "Context Raven"` for Markdown and HTML and `open` for other files; on Windows the plugin's `open.ps1` for Markdown and HTML and the system's default opener for other files; on Linux `open.sh` or `xdg-open`.
+
+The mod makes no network requests and sends nothing off your computer.
