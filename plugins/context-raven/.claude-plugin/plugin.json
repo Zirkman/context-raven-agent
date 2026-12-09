@@ -1,11 +1,12 @@
 {
   "name": "context-raven",
-  "version": "0.3.0",
-  "description": "Check watched folders, open local files, and send feedback to Context Raven.",
+  "version": "0.3.1",
+  "description": "Check watched folders, open local files, offer files in a View: row, and send feedback to Context Raven.",
   "author": {
     "name": "Context Raven"
   },
   "homepage": "https://www.contextraven.com",
   "types": "./types/index.d.ts",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": "https://github.com/Zirkman/context-raven-agent"
 }
