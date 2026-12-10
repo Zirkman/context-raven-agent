@@ -77,6 +77,14 @@ raven_app_version() {
     printf '%s\n' 'unknown'
 }
 
+raven_mirror_path() {
+    if [ -n "${CONTEXT_RAVEN_MIRROR:-}" ]; then
+        printf '%s\n' "$CONTEXT_RAVEN_MIRROR"
+    elif [ "$(uname -s)" = Darwin ]; then
+        printf '%s\n' "$HOME/Library/Application Support/com.contextraven.desktop/watched-folders.json"
+    fi
+}
+
 # Parse JSON bytes in the C locale. Only the requested schema fields affect the result.
 raven_json() {
     LC_ALL=C RAVEN_JSON_MODE=$1 RAVEN_JSON_DIR=${2-} awk '
@@ -271,10 +279,7 @@ raven_status_main() {
     if [ -z "$lookup" ]; then
         raven_app_marker write || :
     fi
-    mirror=${CONTEXT_RAVEN_MIRROR:-"$HOME/Library/Application Support/com.contextraven.desktop/watched-folders.json"}
-    if [ "$(uname -s)" != Darwin ] && [ -z "${CONTEXT_RAVEN_MIRROR:-}" ]; then
-        mirror=
-    fi
+    mirror=$(raven_mirror_path)
     if [ -f "$mirror" ] && status=$(raven_json mirror "$dir" < "$mirror" 2>/dev/null); then
         printf '%s\n' "$status"
         case "$status" in

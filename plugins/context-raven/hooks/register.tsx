@@ -3,8 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Offered, RowTexts } from '../types'
 
-/** What the app writes into its watched-folders mirror: the folders it watches and, since app 0.1.15, the extensions it opens. */
-export type Mirror = { opens?: string[]; folders: string[] }
+/** File extensions the app advertises in its watched-folders mirror since version 0.1.15. */
+export type Mirror = { opens?: string[] }
 
 const PLUGIN = 'context-raven'
 const OFFER_TOOL = 'mcp__context-raven__offer'
@@ -207,7 +207,7 @@ export const mirrorLocation = (platform: string, env: { override?: string; home?
   return undefined
 }
 
-/** Reads the mirror's bytes, or undefined where they are not a whole version-1 mirror (as `status.ps1` insists). A missing or malformed `opens` leaves it out, so the older app's routing holds. */
+/** Reads the optional `opens` list from a version-1 mirror independently of its folder entries. */
 export const parseMirror = (text: string): Mirror | undefined => {
   let json: unknown
   try {
@@ -215,49 +215,22 @@ export const parseMirror = (text: string): Mirror | undefined => {
   } catch {
     return undefined
   }
-  const mirror = json as { version?: unknown; folders?: unknown; opens?: unknown }
-  if (typeof json !== 'object' || json === null || mirror.version !== 1 || !Array.isArray(mirror.folders)) return undefined
-  const folders: string[] = []
-  for (const folder of mirror.folders) {
-    const path = (folder as { path?: unknown } | null)?.path
-    if (typeof path !== 'string' || path === '') return undefined
-    folders.push(path)
-  }
-  if (!Array.isArray(mirror.opens)) return { folders }
+  const mirror = json as { version?: unknown; opens?: unknown }
+  if (typeof json !== 'object' || json === null || mirror.version !== 1) return undefined
+  if (!Array.isArray(mirror.opens)) return {}
 
-  return { folders, opens: mirror.opens.filter((one): one is string => typeof one === 'string').map(one => one.toLowerCase()) }
+  return { opens: mirror.opens.filter((one): one is string => typeof one === 'string').map(one => one.toLowerCase()) }
 }
 
 /** A canonical path as the app spells it: on Windows without the long-path prefix (`\\?\UNC\srv\share` is `\\srv\share`, `\\?\C:\` is `C:\`). */
 export const plainPath = (path: string, platform: string) =>
   platform === 'windows' ? path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '') : path
 
-/** A path as comparable text: Windows paths ignore case and the direction of the slash. */
-const comparable = (path: string, platform: string) => {
-  const text = platform === 'windows' ? plainPath(path, platform).replace(/\\/g, '/').toLowerCase() : path
-
-  return text.length > 1 ? text.replace(/\/+$/, '') : text
-}
-
-/** True where `path` lies inside one of the watched folders; a folder itself is not a file inside it. Both are canonical paths (the app writes them so). */
-export const inWatchedFolder = (path: string, folders: string[], platform: string) => {
-  const file = comparable(path, platform)
-
-  return folders.some(folder => file.startsWith(`${comparable(folder, platform).replace(/\/$/, '')}/`))
-}
-
-/**
- * Whether Context Raven should open `path`. Its Markdown and HTML documents, always: the app opens
- * those wherever they lie. Any other file only when the app says it opens that extension
- * (`opens`, which an older app does not write) and the file lies inside a folder it watches; the
- * app shows media only there. No mirror, or one without `opens`, keeps the default app.
- */
-export const opensInRaven = (path: string, platform: string, mirror: Mirror | undefined) => {
+/** Documents always go to Context Raven. For other files, use the app's advertised extensions. */
+export const opensInRaven = (path: string, mirror: Mirror | undefined) => {
   if (isDocument(path)) return true
   const extension = extensionOf(path)
-  if (!mirror?.opens || !extension || !mirror.opens.includes(extension)) return false
-
-  return inWatchedFolder(path, mirror.folders, platform)
+  return extension !== undefined && (mirror?.opens?.includes(extension) ?? false)
 }
 
 /** The mirror as the app last wrote it, or undefined where it cannot be read: the file is missing, or the environment will not say where it is. */
@@ -280,7 +253,7 @@ const routeToRaven = async ($: EngineInterface, real: string, platform: string) 
   if (isDocument(real)) return true
   if (platform !== 'macos' && platform !== 'windows') return false
 
-  return opensInRaven(real, platform, await readMirror($, platform))
+  return opensInRaven(real, await readMirror($, platform))
 }
 
 const openFile = async ($: EngineInterface, path: string) => {

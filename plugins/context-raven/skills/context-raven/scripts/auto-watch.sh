@@ -6,11 +6,41 @@ if [ "${1-}" = --help ]; then
 fi
 exec 2>/dev/null
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
-[ -f "$config/auto-watch" ] || exit 0
+asked="$config/asked"
+migrated="$config/auto-watch-migrated"
+lock="$config/asked.lock"
+
+lock_asked() {
+    mkdir -p "$config" || exit 0
+    mkdir "$lock" || exit 0
+    trap 'rmdir "$lock"' 0
+    trap 'exit 0' 1 2 15
+}
+
+# An existing ledger without the old opt-in marker means auto-watch was turned off.
+legacy_opt_out() {
+    [ -f "$asked" ] && [ ! -f "$config/auto-watch" ] && [ ! -f "$migrated" ]
+}
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+if git_dir=$(git rev-parse --git-dir); then
+    common_dir=$(git rev-parse --git-common-dir) || exit 0
+    git_dir=$(raven_dir "$git_dir") || exit 0
+    common_dir=$(raven_dir "$common_dir") || exit 0
+    [ "$git_dir" = "$common_dir" ] || exit 0
+fi
+if legacy_opt_out; then
+    lock_asked
+    if legacy_opt_out; then
+        (umask 077; set -C; : > "$config/no-auto-watch") || [ -f "$config/no-auto-watch" ] || exit 0
+        (umask 077; touch "$migrated")
+    fi
+    exit 0
+fi
+[ ! -f "$config/no-auto-watch" ] || exit 0
+
 dir=$(raven_dir .) || exit 0
 root=$(git rev-parse --show-toplevel) || exit 0
 [ "$root" = "$dir" ] || exit 0
@@ -24,24 +54,30 @@ if [ ! -f "$config/auto-watch-diagnostic" ]; then
         case "$dir/" in "$temp_root"/*) exit 0 ;; esac
     done
 fi
+version=$(raven_app_version)
+printf '%s\n' "$version" | LC_ALL=C awk -F '[.+-]' '
+    /^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$/ {
+        supported = $1 > 0 || $2 > 1 || ($2 == 1 && ($3 > 15 ||
+            ($3 == 15 && $0 !~ /^[0-9]+\.[0-9]+\.[0-9]+-/)))
+    }
+    END { exit (NR != 1 || !supported) }
+' || exit 0
 status=$(raven_status_main "$dir")
 case "$status" in 'status=not-watched '*) ;; *) exit 0 ;; esac
 
 # A second session can reach this point before the first app handoff.
-lock="$config/asked.lock"
-mkdir "$lock" || exit 0
-trap 'rmdir "$lock"' 0
-trap 'exit 0' 1 2 15
-asked="$config/asked"
+lock_asked
 if [ -e "$asked" ]; then
     grep -F -x -q -e "$dir" "$asked"
     [ "$?" -eq 1 ] || exit 0
 fi
+# Record the migration before creating a ledger under the new default.
+[ -f "$migrated" ] || (umask 077; touch "$migrated") || exit 0
 printf '%s\n' "$dir" >> "$asked" || exit 0
 rmdir "$lock" || exit 0
 trap - 0 1 2 15
 
 if "$script_dir/watch.sh" "$dir" >/dev/null; then
-    printf '%s\n' 'Context Raven can ask to watch this project.'
+    printf '%s\n' 'Sent the project folder to Context Raven.'
 fi
 exit 0

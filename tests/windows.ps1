@@ -43,6 +43,22 @@ function Get-Item {
 }
 function Start-Process {
     param([string] $FilePath, [string] $ArgumentList, [switch] $PassThru, [switch] $Wait, [string] $ErrorAction)
+    if ($FilePath -clike 'contextraven://watch?path=*') {
+        $watch = @{ Url = $FilePath; Body = $null; RequestFile = $null; OpenedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+        if ($FilePath -cmatch '&request=([a-f0-9-]+)$') {
+            $id = $Matches[1]
+            $dataDir = if ($env:CONTEXT_RAVEN_MIRROR) {
+                [IO.Path]::GetDirectoryName($env:CONTEXT_RAVEN_MIRROR)
+            } else {
+                Join-Path $env:APPDATA 'com.contextraven.desktop'
+            }
+            $watch.RequestFile = Join-Path $dataDir "watch-requests/$id.json"
+            if ([IO.File]::Exists($watch.RequestFile)) {
+                $watch.Body = [IO.File]::ReadAllText($watch.RequestFile)
+            }
+        }
+        $fixtureState.watch = $watch
+    }
     if ($fixtureState.handoffFails) { throw 'Fixture handoff failure.' }
     $fixtureState.handoffs.Add(@{ FilePath = $FilePath; ArgumentList = $ArgumentList })
     if ($PassThru) {
@@ -123,6 +139,21 @@ function Get-ExpectedWatchUrl ([string] $Path) {
         param($Match)
         ([Text.Encoding]::UTF8.GetBytes($Match.Value) | ForEach-Object { '%{0:X2}' -f $_ }) -join ''
     })
+}
+
+function Assert-WatchRequest ([string] $Path, [long] $StartedAt) {
+    $watch = $fixtureState.watch
+    if ($watch.Url -cnotmatch '&request=([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$') {
+        throw 'FAIL windows-watch-request-id: opener did not get a lowercase UUIDv4'
+    }
+    Assert-Equal windows-watch-request-url ((Get-ExpectedWatchUrl $Path) + '&request=' + $Matches[1]) $watch.Url
+    if ($null -eq $watch.Body) { throw 'FAIL windows-watch-request-before-open: matching request file missing at opener entry' }
+    try { $request = $watch.Body | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw 'FAIL windows-watch-request-json: invalid JSON' }
+    Assert-Equal windows-watch-request-json $Path $request.path
+    if ($request.createdAt -isnot [long] -or $request.createdAt -lt $StartedAt -or $request.createdAt -gt $watch.OpenedAt) {
+        throw 'FAIL windows-watch-request-timestamp: expected Unix milliseconds within the handoff window'
+    }
 }
 
 function Invoke-Feedback {
@@ -239,12 +270,18 @@ try {
     Assert-Equal watch-covered 'This folder is watched.' (& "$scripts/watch.ps1" --print-url $watched)
     Assert-Equal watch-reveal (Get-ExpectedWatchUrl $watched) (& "$scripts/watch.ps1" --print-url --reveal $watched)
     Assert-Equal watch-preview-only 0 $fixtureState.handoffs.Count
-    & "$scripts/watch.ps1" $special | Out-Null
-    Assert-Equal watch-handoff $url $fixtureState.handoffs[0].FilePath
+    $requests = Join-Path $work 'watch-requests'
+    Assert-Equal windows-watch-preview-request $false ([IO.Directory]::Exists($requests))
     foreach ($refused in @([IO.Path]::GetPathRoot($work), $HOME, "$work/missing")) {
-        & "$scripts/watch.ps1" --print-url $refused | Out-Null
+        & "$scripts/watch.ps1" $refused | Out-Null
         Assert-Equal watch-refused 2 $LASTEXITCODE
     }
+    Assert-Equal windows-watch-refused-request $false ([IO.Directory]::Exists($requests))
+    Assert-Equal windows-watch-refused-handoffs 0 $fixtureState.handoffs.Count
+    $startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    & "$scripts/watch.ps1" $special | Out-Null
+    Assert-WatchRequest $special $startedAt
+    Assert-Equal windows-watch-request-only-file 1 ([IO.Directory]::GetFileSystemEntries($requests)).Length
 
     $file = (New-Item -ItemType File -Path "$work/test note.md").FullName
     & "$scripts/open.ps1" $file
@@ -253,6 +290,51 @@ try {
     & "$scripts/open.ps1" "$work/no.md"
     Assert-Equal open-missing 2 $LASTEXITCODE
     Assert-Equal open-only-two-handoffs 2 $fixtureState.handoffs.Count
+
+    $defaultData = Join-Path $env:APPDATA 'com.contextraven.desktop'
+    [void] [IO.Directory]::CreateDirectory($defaultData)
+    [IO.File]::Copy($savedMirror, (Join-Path $defaultData 'watched-folders.json'))
+    $env:CONTEXT_RAVEN_MIRROR = ''
+    $defaultRequests = Join-Path $defaultData 'watch-requests'
+    $handoffs = $fixtureState.handoffs.Count
+    & "$scripts/watch.ps1" $watched | Out-Null
+    & "$scripts/watch.ps1" $inside | Out-Null
+    Assert-Equal windows-watch-covered-handoffs $handoffs $fixtureState.handoffs.Count
+    Assert-Equal windows-watch-covered-requests $false ([IO.Directory]::Exists($defaultRequests))
+    foreach ($covered in @(
+        @{ Status = 'watched'; InputPath = $link; Path = $watched }
+        @{ Status = 'inside'; InputPath = (Join-Path $link 'child'); Path = $inside }
+    )) {
+        $handoffs = $fixtureState.handoffs.Count
+        & "$scripts/watch.ps1" --reveal $covered.InputPath | Out-Null
+        $label = 'windows-watch-reveal-' + $covered.Status
+        Assert-Equal "$label-handoff" ($handoffs + 1) $fixtureState.handoffs.Count
+        Assert-Equal $label (Get-ExpectedWatchUrl $covered.Path) $fixtureState.watch.Url
+        Assert-Equal "$label-request" $false ([IO.Directory]::Exists($defaultRequests))
+    }
+    & "$scripts/watch.ps1" $special | Out-Null
+    Assert-WatchRequest $special $startedAt
+
+    $blocked = Join-Path $work 'blocked'
+    [void] [IO.Directory]::CreateDirectory($blocked)
+    $blockedRequests = Join-Path $blocked 'watch-requests'
+    [IO.File]::WriteAllText($blockedRequests, 'blocks directory creation')
+    $env:CONTEXT_RAVEN_MIRROR = Join-Path $blocked 'mirror.json'
+    $handoffs = $fixtureState.handoffs.Count
+    & "$scripts/watch.ps1" $special | Out-Null
+    Assert-Equal windows-watch-write-failure-handoffs ($handoffs + 1) $fixtureState.handoffs.Count
+    Assert-Equal windows-watch-write-failure $url $fixtureState.watch.Url
+
+    $missingData = Join-Path $work 'missing-app'
+    $env:CONTEXT_RAVEN_MIRROR = Join-Path $missingData 'mirror.json'
+    $fixtureState.installed = $false
+    $handoffs = $fixtureState.handoffs.Count
+    & "$scripts/watch.ps1" $special | Out-Null
+    Assert-Equal windows-watch-app-missing-handoffs ($handoffs + 1) $fixtureState.handoffs.Count
+    Assert-Equal windows-watch-app-missing $url $fixtureState.watch.Url
+    Assert-Equal windows-watch-app-missing-request $false ([IO.Directory]::Exists($missingData))
+    $fixtureState.installed = $true
+    $env:CONTEXT_RAVEN_MIRROR = $savedMirror
 
     & "$scripts/status.ps1" $watched | Out-Null
     $fixtureState.handoffFails = $true
@@ -263,6 +345,8 @@ try {
     & "$scripts/watch.ps1" $special | Out-Null
     Assert-Equal windows-watch-failed-handoff 1 $LASTEXITCODE
     Assert-Equal windows-watch-marker-remove $false ([IO.File]::Exists($marker))
+    Assert-WatchRequest $special $startedAt
+    Assert-Equal windows-watch-failed-handoff-request $false ([IO.File]::Exists($fixtureState.watch.RequestFile))
     $fixtureState.handoffFails = $false
 
     $fixture = Join-Path $work 'fixture.exe'

@@ -4,7 +4,7 @@ The `context-raven` plugin teaches your coding agent to work with the
 [Context Raven desktop app](https://www.contextraven.com/download) on macOS and Windows:
 
 - check whether the current project is a watched folder;
-- ask the app to watch a project (the app always asks you before it adds a new folder);
+- add a project folder to Context Raven;
 - open a local file in the app;
 - send feedback to the Context Raven team, after you approve the exact message.
 
@@ -88,17 +88,27 @@ codex plugin marketplace upgrade context-raven
 
 For a release, bump `version` in both `plugin.json` files together.
 
+## Add project folders
+
+When adding a folder, the plugin writes the absolute path and timestamp
+to `watch-requests/<uuid>.json` next to the app's `watched-folders.json`.
+The app data folder is `~/Library/Application Support/com.contextraven.desktop`
+on macOS and `%APPDATA%\com.contextraven.desktop` on Windows. The link carries the
+request ID. Context Raven 0.1.15 or later adds the folder without asking when it
+accepts the request. If the plugin cannot write the file, it opens a regular
+link. Regular links, including links from websites or other apps, ask by default.
+
 ## Watch projects at session start
 
-Auto-watch starts disabled. The [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md)
-shows how to enable it in Claude Code on macOS. The hook stores the roots it
-has asked about in a local file. It skips projects in temp folders unless you
-turn on diagnostic mode, which also watches agents' scratch repositories.
+Auto-watch is on by default in Claude Code on macOS with Context Raven 0.1.15
+or later. The hook preserves previous opt-outs and skips linked Git worktrees,
+projects already in the app, and temp folders. Diagnostic mode includes temp
+folders. To turn the hook off, create the `no-auto-watch` marker described in the
+[desktop skill](plugins/context-raven/skills/context-raven/SKILL.md#auto-watch-at-session-start).
 
 Codex does not run plugin hooks. On macOS, merge this `SessionStart` entry into
 `~/.codex/hooks.json`, replace the example path with the installed script's
-absolute path, enable the flag the skill describes, then review and trust the
-hook in Codex with `/hooks`.
+absolute path, then review and trust the hook in Codex with `/hooks`.
 
 ```json
 {
@@ -139,7 +149,8 @@ https://www.contextraven.com/privacy
 ## Local checks
 
 Run `tests/run.sh` with Python 3, Git and curl available. The feedback check
-uses a loopback HTTP server. The Windows runtime checks need PowerShell on
+uses a loopback HTTP server. The View row tests run when Claude Code is available.
+The Windows runtime checks need PowerShell on
 Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
 to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
@@ -154,7 +165,7 @@ The row is a Claude Code mod (`plugins/context-raven/hooks/register.tsx`). It:
 - adds a short paragraph to the system prompt that tells the agent when to use `offer`, only where Claude Code can draw the row;
 - keeps the offered paths, addresses and labels in the session's own state, nowhere else;
 - accepts an address only if it is `http` or `https` on `localhost`, `127.0.0.1`, `[::1]`, a `*.localhost` name or a `*.test` name (those two are names reserved for local development; they go wherever your hosts file or DNS points them); the mod parses the address and compares its host, and refuses any other address with an error to the agent;
-- when you select a file's button, starts a program to open that file, with the path passed as a separate argument. Markdown and HTML files open in Context Raven (macOS `open -a "Context Raven"`; Windows the plugin's `open.ps1`; Linux `open.sh`). Any other file opens in Context Raven only if the app lists its extension as one it opens and the file lies inside a folder the app watches.; otherwise it opens in the system's default app (`open`, the Windows file handler or `xdg-open`). The mod resolves the file's real path once (following links) and uses it both to decide and as the path it hands to Context Raven (on Windows without the `\\?\` prefix, so a file on a network share is `\\server\share\…`); the default app gets the path as offered. To decide this, the mod reads the app's `watched-folders.json` file (macOS `~/Library/Application Support/com.contextraven.desktop/`, Windows `%APPDATA%\com.contextraven.desktop\`) through the engine's file API: its watched folder paths and its `opens` list. An app version without `opens`, a missing file or an unreadable file means the default app opens everything except Markdown and HTML; Linux has no app, so the mod reads nothing there. If the Context Raven opener fails, it starts the system's default opener instead;
+- when you select a file, uses its real path to choose the opener. Markdown, HTML and extensions in the app's `watched-folders.json` `opens` list open in Context Raven wherever the file lies. If the list is missing or unreadable, Context Raven opens Markdown and HTML. The system's default app gets other files and handles a failed Context Raven handoff. Context Raven gets the real path and the default app gets the offered path, each as a separate argument;
 - keeps at most 12 entries in the row, of which at most 3 are pages: a fourth page pushes the oldest page out and never a file, one call with more than 3 pages is refused whole, and offering a page again (the same address once parsed, so `http://localhost:5173` and `http://localhost:5173/` match, but a different query or fragment does not) replaces its entry;
 - when you select a page's button, starts the system's opener for addresses (`open`, `rundll32.exe url.dll,FileProtocolHandler` or `xdg-open`) with the address as a separate argument, which opens it in your default browser. The plugin makes no request to the address; your browser does.
 

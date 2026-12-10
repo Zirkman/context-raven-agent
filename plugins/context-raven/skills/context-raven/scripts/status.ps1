@@ -113,6 +113,13 @@ function Get-RavenVersion {
     return 'unknown'
 }
 
+function Get-RavenMirrorPath {
+    if ($env:CONTEXT_RAVEN_MIRROR) { return $env:CONTEXT_RAVEN_MIRROR }
+    if ($env:APPDATA) {
+        return (Join-Path $env:APPDATA 'com.contextraven.desktop\watched-folders.json')
+    }
+}
+
 function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
     if (!(Get-RavenExecutable)) {
         Set-RavenAppMarker Remove
@@ -122,10 +129,7 @@ function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
         Set-RavenAppMarker Write
     }
     $unknown = @{ Status = 'unknown'; Root = ''; Message = 'Start Context Raven to make the watched-folders list available.' }
-    $mirrorPath = $env:CONTEXT_RAVEN_MIRROR
-    if (!$mirrorPath -and $env:APPDATA) {
-        $mirrorPath = Join-Path $env:APPDATA 'com.contextraven.desktop\watched-folders.json'
-    }
+    $mirrorPath = Get-RavenMirrorPath
     if (!$mirrorPath -or !(Test-Path -LiteralPath $mirrorPath -PathType Leaf)) { return $unknown }
     try {
         $mirror = Get-Content -LiteralPath $mirrorPath -Raw -Encoding UTF8 -ErrorAction Stop |

@@ -56,10 +56,38 @@ foreach ($byte in [Text.Encoding]::UTF8.GetBytes($directory)) {
 }
 $url = 'contextraven://watch?path=' + $encoded.ToString()
 if ($printUrl) { $url; exit 0 }
+
+$requestFile = $null
+if ($status.Status -notin @('app-missing', 'watched', 'inside')) {
+    $tempFile = $null
+    try {
+        $mirrorPath = Get-RavenMirrorPath
+        if ($mirrorPath) {
+            $mirrorPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirrorPath)
+            $requests = Join-Path ([IO.Path]::GetDirectoryName($mirrorPath)) 'watch-requests'
+            [void] [IO.Directory]::CreateDirectory($requests)
+            $uuid = [Guid]::NewGuid().ToString()
+            $destination = Join-Path $requests "$uuid.json"
+            $tempFile = Join-Path $requests ".$uuid.tmp"
+            $json = @{
+                path = $directory
+                createdAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            } | ConvertTo-Json -Compress -ErrorAction Stop
+            [IO.File]::WriteAllText($tempFile, $json)
+            [IO.File]::Move($tempFile, $destination)
+            $requestFile = $destination
+            $url += "&request=$uuid"
+        }
+    } catch {
+        if ($tempFile) { try { [IO.File]::Delete($tempFile) } catch { } }
+    }
+}
 try { Start-Process -FilePath $url -ErrorAction Stop }
 catch {
+    $handoffError = $_.Exception.Message
+    if ($requestFile) { try { [IO.File]::Delete($requestFile) } catch { } }
     Set-RavenAppMarker Remove
-    [Console]::Error.WriteLine($_.Exception.Message)
+    [Console]::Error.WriteLine($handoffError)
     exit 1
 }
-'Context Raven will ask before adding a new eligible folder.'
+'Sent the folder to Context Raven.'

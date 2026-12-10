@@ -8,11 +8,13 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/context-raven-test.XXXXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd -P)
 server_url=
 server_pid=
+worktrees=
 cleanup() {
     if [ -n "$server_url" ]; then
         curl -q --silent --noproxy '*' --max-time 2 "$server_url/stop" >/dev/null || :
     fi
     if [ -n "$server_pid" ]; then wait "$server_pid" || :; fi
+    if [ -n "$worktrees" ]; then rm -rf -- "$worktrees"; fi
     python3 -c 'from pathlib import Path; import shutil,sys; p=Path(sys.argv[1]); assert p.name.startswith("context-raven-test."); shutil.rmtree(p)' "$work"
 }
 trap cleanup 0
@@ -28,6 +30,9 @@ export XDG_CONFIG_HOME="$work/config"
 export CONTEXT_RAVEN_MIRROR="$work/mirror.json"
 export CONTEXT_RAVEN_INSTALL_DIR="$work/system-applications"
 export OPENER_LOG="$work/opener"
+export WATCH_OPEN_LOG="$work/watch-opener.jsonl"
+export WATCH_RENAME_LOG="$work/watch-rename"
+export WATCH_FIXTURE="$fixtures/check_watch_request.py"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
@@ -35,11 +40,26 @@ mkdir -p "$HOME/Applications/Context Raven.app" "$work/bin"
 for command in open xdg-open; do
     cat > "$work/bin/$command" <<'STUB'
 #!/bin/sh
-case "${1-}" in -Ra) exit 0 ;; esac
+case "${1-}" in
+    -Ra) exit 0 ;;
+    contextraven://watch\?*) python3 "$WATCH_FIXTURE" capture "$1" || exit 1 ;;
+esac
 printf '%s\n' "${0##*/}" "$@" >> "$OPENER_LOG"
 [ "${RAVEN_TEST_HANDOFF_FAIL:-}" != 1 ]
 STUB
 done
+cat > "$work/bin/mv" <<'STUB'
+#!/bin/sh
+case "${4-}" in
+    */watch-requests/*.json)
+        if [ -f "$3" ] && [ ! -e "$4" ] && [ "${3%/*}" = "${4%/*}" ]; then
+            printf '%s\n' staged >> "$WATCH_RENAME_LOG"
+        fi
+        [ "${RAVEN_TEST_REQUEST_MOVE_FAIL:-}" != 1 ] || exit 1
+        ;;
+esac
+exec /bin/mv "$@"
+STUB
 cat > "$work/bin/uname" <<'STUB'
 #!/bin/sh
 case "$1" in
@@ -49,7 +69,7 @@ esac
 STUB
 cat > "$work/bin/defaults" <<'STUB'
 #!/bin/sh
-[ "$1" = read ] && [ "$3" = CFBundleShortVersionString ] && printf '%s\n' '12.34.56'
+[ "$1" = read ] && [ "$3" = CFBundleShortVersionString ] && printf '%s\n' "${RAVEN_TEST_APP_VERSION-12.34.56}"
 STUB
 cat > "$work/bin/xdg-mime" <<'STUB'
 #!/bin/sh
@@ -119,10 +139,10 @@ for file in "$scripts/status.sh" "$scripts/status.ps1" "$repo/plugins/context-ra
 done
 printf '%s\n' 'PASS mirror location in every reader'
 
-special="$work/Účty 2026 #&%+ '\""
+special="$work/Účty 2026 #&%+ '\"\\"
 mkdir "$special"
 expected_prefix=$(python3 -c 'from urllib.parse import quote; import sys; print(quote(sys.argv[1], safe=""))' "$work")
-expected_url="contextraven://watch?path=${expected_prefix}%2F%C3%9A%C4%8Dty%202026%20%23%26%25%2B%20%27%22"
+expected_url="contextraven://watch?path=${expected_prefix}%2F%C3%9A%C4%8Dty%202026%20%23%26%25%2B%20%27%22%5C"
 equal watch-url "$expected_url" "$("$scripts/watch.sh" --print-url "$special")"
 equal watch-suppressed 'This folder is watched.' "$("$scripts/watch.sh" --print-url "$work/a/b")"
 equal watch-suppressed-inside "This folder is inside the watched folder $work/a/b." \
@@ -130,20 +150,64 @@ equal watch-suppressed-inside "This folder is inside the watched folder $work/a/
 equal watch-reveal "contextraven://watch?path=${expected_prefix}%2Fa%2Fb" \
     "$("$scripts/watch.sh" --print-url --reveal "$work/a/b")"
 [ ! -e "$OPENER_LOG" ] || fail 'watch-print opened a link'
+requests="$work/watch-requests"
+default_requests="${app_default_mirror%/*}/watch-requests"
+[ ! -e "$requests" ] || fail 'watch-print-request'
+
+"$scripts/watch.sh" "$work/a/b" >/dev/null
+"$scripts/watch.sh" "$work/a/b/child" >/dev/null
+[ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] || fail 'watch-covered-no-handoff'
+for covered in watched inside; do
+    suffix='%2Fa%2Fb'
+    dir="$work/link"
+    if [ "$covered" = inside ]; then suffix="$suffix%2Fchild"; dir="$dir/child"; fi
+    "$scripts/watch.sh" --reveal "$dir" >/dev/null
+    equal "watch-reveal-$covered" "$(printf 'open\ncontextraven://watch?path=%s%s' "$expected_prefix" "$suffix")" \
+        "$(cat "$OPENER_LOG")"
+    [ ! -e "$requests" ] && [ ! -e "$WATCH_RENAME_LOG" ] || fail "watch-reveal-$covered wrote a request"
+    rm "$OPENER_LOG"
+done
 
 for path in / // "$HOME" "$work/missing" "$work/$newline_dir" "$app_default_mirror"; do
     code=0
-    output=$("$scripts/watch.sh" --print-url "$path" 2>&1) || code=$?
+    output=$("$scripts/watch.sh" "$path" 2>&1) || code=$?
     label=${path##*/}
     case "$label" in *break) label=newline ;; esac
     equal "watch-refuse ${label:-root}" 2 "$code"
     case "$output" in *contextraven://*) fail "watch-refuse opened or printed a URL for $label" ;; esac
 done
-contains watch-handoff 'will ask' "$("$scripts/watch.sh" "$special")"
-equal watch-open-args "$(printf 'open\n%s' "$expected_url")" "$(cat "$OPENER_LOG")"
-rm "$OPENER_LOG"
+[ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] || fail 'watch-refused-request'
+started_at=$(date +%s)
+check_request() { python3 "$WATCH_FIXTURE" check "$1" "$2" "$started_at"; }
+equal watch-handoff 'Sent the folder to Context Raven.' "$("$scripts/watch.sh" "$special")"
+equal watch-opener open "$(first < "$OPENER_LOG")"
+check_request watch-request "$special"
+equal watch-request-atomic staged "$(cat "$WATCH_RENAME_LOG" 2>/dev/null || :)"
+rm "$requests/"*.json "$OPENER_LOG"
+
+CONTEXT_RAVEN_MIRROR='' "$scripts/watch.sh" "$special" >/dev/null
+check_request watch-default-request "$special"
+rm "$default_requests/"*.json "$OPENER_LOG"
+
 RAVEN_TEST_KERNEL=Linux RAVEN_TEST_HANDLER=raven.desktop "$scripts/watch.sh" "$special" >/dev/null
-equal watch-xdg-open "$(printf 'xdg-open\n%s' "$expected_url")" "$(cat "$OPENER_LOG")"
+equal watch-xdg-open xdg-open "$(first < "$OPENER_LOG")"
+check_request watch-linux-request "$special"
+rm "$requests/"*.json "$OPENER_LOG"
+
+RAVEN_TEST_REQUEST_MOVE_FAIL=1 "$scripts/watch.sh" "$special" >/dev/null
+equal watch-write-failure-opener open "$(first < "$OPENER_LOG")"
+equal watch-write-failure "$expected_url" "$(sed -n '2p' "$OPENER_LOG")"
+[ -z "$(ls -A "$requests")" ] || fail 'watch-write-failure-leftover'
+rm "$OPENER_LOG"
+RAVEN_TEST_KERNEL=Linux RAVEN_TEST_HANDLER=raven.desktop CONTEXT_RAVEN_MIRROR='' "$scripts/watch.sh" "$special" >/dev/null
+equal watch-linux-no-mirror "$(printf 'xdg-open\n%s' "$expected_url")" "$(cat "$OPENER_LOG")"
+[ -z "$(ls -A "$default_requests")" ] || fail 'watch-linux-no-mirror-request'
+rm "$OPENER_LOG"
+rmdir "$requests"
+RAVEN_TEST_KERNEL=Linux "$scripts/watch.sh" "$special" >/dev/null
+equal watch-app-missing-opener xdg-open "$(first < "$OPENER_LOG")"
+equal watch-app-missing "$expected_url" "$(sed -n '2p' "$OPENER_LOG")"
+[ ! -e "$requests" ] || fail 'watch-app-missing-request'
 rm "$OPENER_LOG"
 note="$work/-test file.md"
 : > "$note"
@@ -178,6 +242,10 @@ equal status-stale-marker 'status=app-missing root=' \
 [ ! -e "$marker" ] || fail status-stale-marker-removal
 # The uncached control finds the app through the slow lookup even without a bundle in either path.
 equal status-uncached-lookup 'status=not-watched root=' "$(status "$work")"
+[ -f "$marker" ] || fail 'watch-custom-location installed marker missing'
+"$scripts/watch.sh" "$special" >/dev/null
+check_request watch-custom-location "$special"
+rm "$requests/"*.json "$OPENER_LOG"
 mkdir "$HOME/Applications/Context Raven.app"
 code=0
 RAVEN_TEST_HANDOFF_FAIL=1 "$scripts/open.sh" "$note" >/dev/null 2>&1 || code=$?
@@ -190,8 +258,16 @@ code=0
 RAVEN_TEST_HANDOFF_FAIL=1 "$scripts/watch.sh" "$special" >/dev/null 2>&1 || code=$?
 equal watch-failed-handoff 1 "$code"
 [ ! -e "$marker" ] || fail watch-marker-remove
+[ -d "$requests" ] && [ -z "$(ls -A "$requests")" ] || fail 'watch-failed-handoff-request'
+rmdir "$requests"
 rm "$OPENER_LOG"
 printf '%s\n' 'PASS installed marker write, reuse and invalidation'
+
+grep -Fqx '# The cached lookup would wrongly report the app missing outside the standard folders and skip the request.' \
+    "$scripts/watch.sh" || fail 'watch-cached-lookup-comment'
+open_help=$(sed -n '/^## Open a file$/,/^## Send feedback$/p' "$scripts/../SKILL.md")
+contains skill-open-command 'The open commands hand the file directly to Context Raven.' "$open_help"
+case "$open_help" in *'The View row'*) fail 'skill-open-command describes the View row' ;; esac
 
 sh "$repo/tests/install.sh" "$scripts" "$work" || exit "$?"
 
@@ -203,11 +279,11 @@ config="$XDG_CONFIG_HOME/context-raven-agent"
 # The test tree itself lives in a temp folder; name a root nothing is under, except in auto-temp.
 export CONTEXT_RAVEN_TEMP_ROOTS=/nonexistent-temp-root
 run_hook() { (cd "$1" && "$scripts/auto-watch.sh"); }
-equal auto-no-flag '' "$(run_hook "$work/project")"
-[ ! -e "$config" ] || fail 'auto-no-flag created state'
 mkdir -p "$config"
-equal auto-no-flag-existing-config '' "$(run_hook "$work/project")"
-touch "$config/auto-watch"
+touch "$config/no-auto-watch"
+equal auto-opt-out '' "$(run_hook "$work/project")"
+[ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] && [ ! -e "$config/asked" ] || fail 'auto-opt-out left a request'
+rm "$config/no-auto-watch"
 git init -q "$HOME"
 equal auto-home '' "$(run_hook "$HOME")"
 equal auto-subdir '' "$(run_hook "$work/project/child")"
@@ -217,25 +293,97 @@ equal auto-inside '' "$(git init -q "$work/a/b/child" && run_hook "$work/a/b/chi
 equal auto-unknown '' "$(CONTEXT_RAVEN_MIRROR="$work/absent" run_hook "$work/project")"
 equal auto-app-missing '' "$(RAVEN_TEST_KERNEL=Linux run_hook "$work/project")"
 equal auto-temp '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/project")"
-[ ! -e "$OPENER_LOG" ] && [ ! -e "$config/asked" ] || fail 'auto-ineligible left a request'
+[ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] && [ ! -e "$config/asked" ] || fail 'auto-ineligible left a request'
+no_auto_handoff() {
+    [ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] || fail "$1 opened a link or wrote a request"
+}
+worktrees=$(mktemp -d "$repo/.context-raven-worktree.XXXXXXXX")
+git -C "$work/project" -c user.name='Test Fixture' -c user.email='test@example.invalid' \
+    -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Worktree fixture'
+git -C "$work/project" worktree add -q --detach "$worktrees/linked"
+equal auto-linked-worktree '' "$(CONTEXT_RAVEN_TEMP_ROOTS="$work" run_hook "$worktrees/linked")"
+no_auto_handoff auto-linked-worktree
+for version in 0.1.14 0.1.15-beta.1; do
+    equal auto-old-version '' "$(RAVEN_TEST_APP_VERSION="$version" run_hook "$work/project")"
+    no_auto_handoff auto-old-version
+done
+equal auto-unknown-version '' "$(RAVEN_TEST_APP_VERSION='' run_hook "$work/project")"
+no_auto_handoff auto-unknown-version
+[ ! -e "$config/asked" ] || fail 'auto-version-skip wrote a ledger'
+
+export XDG_CONFIG_HOME="$work/legacy-off-config"
+config="$XDG_CONFIG_HOME/context-raven-agent"
+mkdir -p "$config"
+printf '%s\n' "$work/a/b" > "$config/asked"
+equal auto-linked-legacy '' "$(CONTEXT_RAVEN_TEMP_ROOTS="$work" run_hook "$worktrees/linked")"
+no_auto_handoff auto-linked-legacy
+[ ! -e "$config/no-auto-watch" ] || fail 'auto-linked-legacy ran the migration'
+mkdir "$config/asked.lock"
+equal auto-legacy-lock '' "$(run_hook "$work/project")"
+no_auto_handoff auto-legacy-lock
+[ ! -e "$config/no-auto-watch" ] || fail 'auto-legacy-lock ran the migration'
+rmdir "$config/asked.lock"
+equal auto-legacy-off '' "$(run_hook "$work/project")"
+no_auto_handoff auto-legacy-off
+[ -f "$config/no-auto-watch" ] || fail 'auto-legacy-off marker missing'
+equal auto-legacy-off-ledger "$work/a/b" "$(cat "$config/asked")"
+touch -t 200001010000 "$config/no-auto-watch"
+marker_time=$(LC_ALL=C ls -l "$config/no-auto-watch")
+equal auto-legacy-off-repeat '' "$(run_hook "$work/project")"
+no_auto_handoff auto-legacy-off-repeat
+equal auto-legacy-off-mtime "$marker_time" "$(LC_ALL=C ls -l "$config/no-auto-watch")"
+rm "$config/no-auto-watch"
+equal auto-legacy-reenabled 'Sent the project folder to Context Raven.' "$(run_hook "$work/project")"
+check_request auto-reenabled-request "$work/project"
+rm "$requests/"*.json "$OPENER_LOG"
+rmdir "$requests"
+
+export XDG_CONFIG_HOME="$work/legacy-on-config"
+config="$XDG_CONFIG_HOME/context-raven-agent"
+mkdir -p "$config"
+printf '%s\n' "$work/a/b" > "$config/asked"
+touch "$config/auto-watch"
+equal auto-legacy-on 'Sent the project folder to Context Raven.' "$(run_hook "$work/project")"
+check_request auto-legacy-on-request "$work/project"
+[ ! -e "$config/no-auto-watch" ] || fail 'auto-legacy-on was opted out'
+rm "$requests/"*.json "$OPENER_LOG"
+rmdir "$requests"
+
+export XDG_CONFIG_HOME="$work/legacy-enable-config"
+config="$XDG_CONFIG_HOME/context-raven-agent"
+mkdir -p "$config"
+printf '%s\n' "$work/a/b" > "$config/asked"
+enable_auto_watch=$(sed -n 's/ *# Enable auto-watch$//p' "$scripts/../SKILL.md")
+[ -n "$enable_auto_watch" ] || fail 'auto-enable-command missing'
+config="$config" sh -c "$enable_auto_watch"
+equal auto-enable-before-migration 'Sent the project folder to Context Raven.' "$(run_hook "$work/project")"
+check_request auto-enable-before-migration-request "$work/project"
+rm "$requests/"*.json "$OPENER_LOG"
+rmdir "$requests"
+
 hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' \
     "$repo/plugins/context-raven/hooks/hooks.json")
 equal auto-codex-guard '' "$(cd "$work/project" &&
     PLUGIN_ROOT="$repo/plugins/context-raven" CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven" sh -c "$hook_command")"
 [ ! -e "$OPENER_LOG" ] || fail 'auto-codex-guard opened the link'
-equal auto-first 'Context Raven can ask to watch this project.' "$(cd "$work/project" &&
+export XDG_CONFIG_HOME="$work/fresh-hook-config"
+config="$XDG_CONFIG_HOME/context-raven-agent"
+equal auto-default 'Sent the project folder to Context Raven.' "$(cd "$work/project" &&
+    GIT_COMMON_DIR=./.git RAVEN_TEST_APP_VERSION=0.1.15 \
     PLUGIN_ROOT='' CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven" sh -c "$hook_command")"
+check_request auto-request "$work/project"
 equal auto-asked-file "$work/project" "$(cat "$config/asked")"
 equal auto-second '' "$(run_hook "$work/project")"
+[ ! -e "$config/no-auto-watch" ] || fail 'auto-fresh-repeat was opted out'
 equal auto-request-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
 # Diagnostic mode widens an enabled hook to temp folders and never enables it alone.
 git init -q "$work/diag"
-rm "$config/auto-watch"
-touch "$config/auto-watch-diagnostic"
-equal auto-diagnostic-alone '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/diag")"
-touch "$config/auto-watch"
-equal auto-temp-diagnostic 'Context Raven can ask to watch this project.' \
+touch "$config/no-auto-watch" "$config/auto-watch-diagnostic"
+equal auto-diagnostic-opt-out '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/diag")"
+rm "$config/no-auto-watch"
+equal auto-temp-diagnostic 'Sent the project folder to Context Raven.' \
     "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" run_hook "$work/diag")"
+check_request auto-diagnostic-request "$work/diag"
 rm "$config/auto-watch-diagnostic"
 printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger'
 
@@ -323,5 +471,13 @@ if command -v pwsh >/dev/null 2>&1; then
 else
     printf '%s\n' 'SKIP PowerShell (pwsh unavailable)'
 fi
+if command -v claude >/dev/null 2>&1; then
+    CLAUDE_CONFIG_DIR="$work/claude" claude plugin test "$repo/plugins/context-raven"
+else
+    printf '%s\n' 'SKIP View row (Claude Code unavailable)'
+fi
+# Close the test server and remove the fixtures before validating repository JSON.
+cleanup
+trap - 0
 python3 "$fixtures/manifests.py" "$repo"
 printf '%s\n' 'PASS tests/run.sh'
