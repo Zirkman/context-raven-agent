@@ -6,7 +6,6 @@ import type { Offered, RowTexts } from '../types'
 /** File extensions the app advertises in its watched-folders mirror since version 0.1.15. */
 export type Mirror = { opens?: string[] }
 
-const PLUGIN = 'context-raven'
 const OFFER_TOOL = 'mcp__context-raven__offer'
 const OWN_TOOLS = [OFFER_TOOL]
 /** What the row says when neither the agent nor the user gave its texts. */
@@ -29,9 +28,9 @@ const files = atom({ plugin: 'context-raven', key: 'files' } as const, [] as Off
 const spoken = atom({ plugin: 'context-raven', key: 'spoken' } as const, {} as RowTexts)
 const OFFER_DESCRIPTION = [
   'Offers files and local web pages the user should look at in a row above the prompt; one click opens a file in Context Raven (the formats it shows) or its default app, and a page in the default browser.',
-  'Use it right after you create or change a file the user needs to see to decide or review: a mock, a report, a draft, a file he asked you to make. Do not open such a file yourself, and do not offer source code you only edited along the way.',
+  'Use it right after you create or change a file the user needs to see to decide or review: a mock, a report, a draft, a file the user asked you to make. Do not open such a file yourself, and do not offer source code you only edited along the way.',
   `When you have started a local development server, or want to show a page it serves, offer the page instead of opening a browser yourself: give \`url\` in place of \`path\`, an http or https address on localhost, 127.0.0.1, [::1], *.localhost or *.test (for example http://localhost:5173/settings). Any other address is refused. Offer only the page you want the user to look at now: one call takes at most ${MAX_PAGES} pages, and the row keeps the newest ${MAX_PAGES} pages (a newer one pushes the oldest page out). The row holds at most ${MAX_FILES} entries in all, so offer only what the user needs to see.`,
-  'Give each file an absolute path (or each page a url) and a label: what the file is, in 1 to 4 words, never the file name. Give two entries different labels. Write the labels, `heading` and `hide` in the language you use with the user (English: "Mock", "Updated specification", heading "View:", hide "Hide"; Slovak: "Mock", "Upravená špecifikácia", heading "Skontroluj:", hide "Skryť"). Offering a file or page already in the row replaces its label and moves it to the end. Then mention the file by path in your reply as usual.',
+  'Give each file an absolute path (or each page a url) and a label: what the file is, in 1 to 4 words, never the file name. Give two entries different labels. Write the labels, `heading` and `hide` in the language you use with the user (English: "Mock", "Updated specification", heading "View:", hide "Hide"; Slovak: "Mock", "Upravená špecifikácia", heading "Skontroluj:", hide "Skryť"). For English, omit heading and hide to use View: and Hide; otherwise give those texts in the user\'s language. Give different heading or hide text in the offer when requested. Offering a file or page already in the row replaces its label and moves it to the end. Then mention the file by path in your reply as usual.',
 ].join(' ')
 
 const OFFER_SCHEMA = {
@@ -55,10 +54,6 @@ const OFFER_SCHEMA = {
   },
   required: ['files'],
 }
-
-const GUIDANCE = `## Files to review
-
-When you create or change a file the user should look at to decide or review (a mock, a report, a draft, a file he asked for), offer it with ${OFFER_TOOL}, labelled with what it is in 1 to 4 words: it appears in a row above the prompt and his click opens it. Do not open it for him yourself. When you started a local dev server, or want to show a page it serves, offer its local URL the same way (\`url\` instead of \`path\`) instead of opening a browser yourself. Write labels in the user's language. For English, omit heading and hide to use View: and Hide; otherwise give those texts in the user's language. Give different heading or hide text in the offer when requested.`
 
 const oneLine = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '')
 
@@ -317,17 +312,12 @@ const serveOffer = async ($: EngineInterface, input: unknown) => {
 }
 
 export const register: Register = on => {
+  // All guidance for the agent lives in the tool's description, which the model always sees. No
+  // system prompt section: since Claude Code 2.1.341 an organization's required plugin
+  // (cc-plugin-sec-default) skips every user plugin's prompt.compose hook (debug log 2026-12-10).
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA, isDeferred: false })
     return next(e)
-  })
-
-  // The guidance joins the system prompt only where a surface draws the row.
-  on('prompt.compose', async ($, e, next) => {
-    const composed = await next(e)
-    if (e.surfaces.length === 0) return composed
-
-    return { sections: [...composed.sections, { id: `${PLUGIN}:guidance`, text: GUIDANCE, scope: 'session' as const }] }
   })
 
   on('tool.offer', async ($, e, next) => {
