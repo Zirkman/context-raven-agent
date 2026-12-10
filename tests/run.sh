@@ -111,6 +111,13 @@ equal status-default-mirror "status=watched root=$work/a/b" \
 equal status-default-directory "status=watched root=$work/a/b" \
     "$(cd "$work/a/b" && "$scripts/status.sh" | first)"
 printf '%s\n' 'PASS status, canonical paths and JSON escapes'
+# The View: row (hooks/register.tsx) reads the mirror itself and spells its location a third time.
+for file in "$scripts/status.sh" "$scripts/status.ps1" "$repo/plugins/context-raven/hooks/register.tsx"; do
+    for name in com.contextraven.desktop watched-folders.json; do
+        contains "mirror-location ${file##*/}" "$name" "$(cat "$file")"
+    done
+done
+printf '%s\n' 'PASS mirror location in every reader'
 
 special="$work/Účty 2026 #&%+ '\""
 mkdir "$special"
