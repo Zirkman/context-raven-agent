@@ -144,15 +144,17 @@ Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
 to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
 
-In Claude Code, the plugin can offer files in a **View:** row above the prompt. Select a file to open it, or hide the row.
+In Claude Code, the plugin can offer files and pages from a local development server in a **View:** row above the prompt. Select an entry to open it, or hide the row.
 
 ### What the View: row runs and sends (Claude Code)
 
 The row is a Claude Code mod (`plugins/context-raven/hooks/register.tsx`). It:
 
-- registers one tool, `offer`, which the agent calls with an absolute file path and a short label;
+- registers one tool, `offer`, which the agent calls with a short label and either an absolute file path or the address of a page on a local development server;
 - adds a short paragraph to the system prompt that tells the agent when to use `offer`, only where Claude Code can draw the row;
-- keeps the offered paths and labels in the session's own state, nowhere else;
-- when you select a button, starts a program to open that file, with the path passed as a separate argument: on macOS `open -a "Context Raven"` for Markdown and HTML and `open` for other files; on Windows the plugin's `open.ps1` for Markdown and HTML and the system's default opener for other files; on Linux `open.sh` or `xdg-open`. If the Context Raven opener fails, it starts the system's default opener (`open`, the Windows file handler or `xdg-open`) instead.
+- keeps the offered paths, addresses and labels in the session's own state, nowhere else;
+- accepts an address only if it is `http` or `https` on `localhost`, `127.0.0.1`, `[::1]`, a `*.localhost` name or a `*.test` name; the mod parses the address and compares its host, and refuses any other address with an error to the agent;
+- when you select a file's button, starts a program to open that file, with the path passed as a separate argument. Markdown and HTML files open in Context Raven (macOS `open -a "Context Raven"`; Windows the plugin's `open.ps1`; Linux `open.sh`). Any other file opens in Context Raven only if the app lists its extension as one it opens and the file lies inside a folder the app watches; otherwise it opens in the system's default app (`open`, the Windows file handler or `xdg-open`). To decide this, the mod reads the app's `watched-folders.json` file (macOS `~/Library/Application Support/com.contextraven.desktop/`, Windows `%APPDATA%\com.contextraven.desktop\`) through the engine's file API: its watched folder paths and its `opens` list. An app version without `opens`, a missing file or an unreadable file means the default app opens everything except Markdown and HTML; Linux has no app, so the mod reads nothing there. If the Context Raven opener fails, it starts the system's default opener instead;
+- when you select a page's button, starts the system's opener for addresses (`open`, `rundll32.exe url.dll,FileProtocolHandler` or `xdg-open`) with the address as a separate argument, which opens it in your default browser. The plugin makes no request to the address; your browser does.
 
 The mod makes no network requests and sends nothing off your computer.

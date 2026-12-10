@@ -52,6 +52,10 @@ MUTATIONS = {
         "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.2.0"',
         '"version": "99.99.99"', "manifest-versions",
     ),
+    "mod-mirror-location": (
+        "plugins/context-raven/hooks/register.tsx", "const MIRROR_FILE = 'watched-folders.json'",
+        "const MIRROR_FILE = 'watched.json'", "mirror-location register.tsx",
+    ),
     "status-no-marker": ("status.sh", "        raven_app_marker write || :", "        :", "status-marker-write"),
     "status-ignore-marker": (
         "status.sh", 'if "$cached" && raven_app_marker present; then lookup=--cached; fi', ":", "status-uses-marker-mtime",

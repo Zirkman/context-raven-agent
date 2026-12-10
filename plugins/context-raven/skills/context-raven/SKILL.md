@@ -65,10 +65,10 @@ in Context Raven, read `writing.md` in this skill's directory.
 
 ## Present a file for review
 
-In Claude Code, offer a file for review with `mcp__context-raven__offer`, using
-an absolute path and a short label in the user's language. Give the path in your
-reply too. In other clients, give the path. Open a Markdown or HTML file in
-Context Raven only if the user asks.
+In Claude Code, offer a file for review with `mcp__context-raven__offer`: an
+absolute path and a short label in the user's language, or `url` in place of `path`
+for a page of a dev server you started. Give the path in your reply too; in other
+clients, only the path. Open a Markdown or HTML file in Context Raven only if asked.
 
 ## Watch a folder or show it in the app
 
