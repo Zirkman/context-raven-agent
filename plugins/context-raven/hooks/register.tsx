@@ -87,8 +87,9 @@ const cut = (label: string) => (label.length > MAX_LABEL ? `${label.slice(0, MAX
 const target = (one: Offered) => ('url' in one ? one.url : one.path)
 
 /**
- * Hosts a page may be offered from: the machine itself and the names reserved for local development.
- * The address is parsed and its host compared, never matched as text, so `http://localhost@example.com`
+ * Hosts a page may be offered from: this machine's loopback addresses and the names reserved for local
+ * development. `*.localhost` and `*.test` are names, not places: they go wherever the hosts file or DNS
+ * points them. The address is parsed and its host compared, never matched as text, so `http://localhost@example.com`
  * (host: example.com) and `http://localhost.example.com` are refused.
  */
 const isLocalHost = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost') || host.endsWith('.test')
@@ -174,15 +175,17 @@ const systemOpen = (platform: string, argument: string) =>
 
 /**
  * Arguments are passed separately to the OS, including the file path. `viaRaven` says Context
- * Raven should open the file; by default only its Markdown and HTML documents, which it opens
+ * Raven should open the file, by `real`, its canonical path; the system opener gets `path`, as
+ * offered. By default only Markdown and HTML documents go to Context Raven, which opens them
  * wherever they lie (see `opensInRaven` for the rest).
  */
-export const openCommands = (path: string, platform: string, root: string, viaRaven = isDocument(path)): { preferred: string[]; fallback?: string[] } => {
+export const openCommands = (path: string, platform: string, root: string, viaRaven = isDocument(path), real = path): { preferred: string[]; fallback?: string[] } => {
   const fallback = systemOpen(platform, path)
   if (!viaRaven) return { preferred: fallback }
-  if (platform === 'macos') return { preferred: ['open', '-a', RAVEN_APP, path], fallback }
-  if (platform === 'windows') return { preferred: ['powershell.exe', '-NoProfile', '-File', `${root}/skills/context-raven/scripts/open.ps1`, path], fallback }
-  return { preferred: ['sh', `${root}/skills/context-raven/scripts/open.sh`, path], fallback }
+  // Context Raven is handed the path the decision was made on, where the file really is.
+  if (platform === 'macos') return { preferred: ['open', '-a', RAVEN_APP, real], fallback }
+  if (platform === 'windows') return { preferred: ['powershell.exe', '-NoProfile', '-File', `${root}/skills/context-raven/scripts/open.ps1`, real], fallback }
+  return { preferred: ['sh', `${root}/skills/context-raven/scripts/open.sh`, real], fallback }
 }
 
 /** The address as its own argument; the system hands it to the default browser. */
@@ -193,7 +196,8 @@ const MIRROR_FILE = 'watched-folders.json'
 
 /**
  * Where the app writes its list of watched folders, as `status.sh` and `status.ps1` spell it
- * (CONTEXT_RAVEN_MIRROR overrides it for tests only); there is no app, so no list, on Linux.
+ * CONTEXT_RAVEN_MIRROR is honoured on every platform, as `status.sh` does; the tests use it. Without
+ * it there is no app, so no list, on Linux.
  */
 export const mirrorLocation = (platform: string, env: { override?: string; home?: string; appData?: string }): string | undefined => {
   if (env.override) return env.override
@@ -224,9 +228,13 @@ export const parseMirror = (text: string): Mirror | undefined => {
   return { folders, opens: mirror.opens.filter((one): one is string => typeof one === 'string').map(one => one.toLowerCase()) }
 }
 
-/** A path as comparable text: Windows paths ignore case and the direction of the slash, and may carry the `\\?\` long-path prefix. */
+/** A canonical path as the app spells it: on Windows without the long-path prefix (`\\?\UNC\srv\share` is `\\srv\share`, `\\?\C:\` is `C:\`). */
+export const plainPath = (path: string, platform: string) =>
+  platform === 'windows' ? path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '') : path
+
+/** A path as comparable text: Windows paths ignore case and the direction of the slash. */
 const comparable = (path: string, platform: string) => {
-  const text = platform === 'windows' ? path.replace(/^\\\\\?\\(?!UNC\\)/i, '').replace(/\\/g, '/').toLowerCase() : path
+  const text = platform === 'windows' ? plainPath(path, platform).replace(/\\/g, '/').toLowerCase() : path
 
   return text.length > 1 ? text.replace(/\/+$/, '') : text
 }
@@ -267,25 +275,26 @@ const readMirror = async ($: EngineInterface, platform: string): Promise<Mirror 
   }
 }
 
-/** Who opens the file: a document goes to Context Raven without reading anything; another file only by what the app's mirror says, judged on the file's canonical path. */
-const routeToRaven = async ($: EngineInterface, path: string, platform: string) => {
-  if (isDocument(path)) return true
+/** Who opens the file: a document goes to Context Raven without reading anything; another file only by what the app's mirror says. `real` is the canonical path, and the one judged. */
+const routeToRaven = async ($: EngineInterface, real: string, platform: string) => {
+  if (isDocument(real)) return true
   if (platform !== 'macos' && platform !== 'windows') return false
-  const mirror = await readMirror($, platform)
-  const real = (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
 
-  return opensInRaven(real ?? path, platform, mirror)
+  return opensInRaven(real, platform, await readMirror($, platform))
 }
 
 const openFile = async ($: EngineInterface, path: string) => {
   await update($, files, list => list.filter(one => target(one) !== path), { lasts: 'transcript' })
   try {
-    if (!(await $.fs.exists(path))) {
+    // Resolved once: what the routing judges is what Context Raven is handed.
+    const stat = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+    if (!stat) {
       $.ui.toast(`File no longer exists: ${path}`)
       return
     }
     const platform = (await $.session.info()).platform ?? 'unknown'
-    const commands = openCommands(path, platform, $.plugin.root, await routeToRaven($, path, platform))
+    const real = plainPath(stat.realPath ?? path, platform)
+    const commands = openCommands(path, platform, $.plugin.root, await routeToRaven($, real, platform), real)
     let run
     try {
       run = await $.process.run(commands.preferred)

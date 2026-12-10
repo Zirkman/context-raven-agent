@@ -2,7 +2,8 @@
 // file with the right app and take it out of the row, and nothing the agent did not offer (or
 // that does not exist) may appear. They drive the real hooks (offer → band → press).
 // Also: a page on a local development server must reach the row only from an address on this
-// machine, and open in the browser; and a file other than a document must open in Context Raven
+// machine or a name reserved for local development (those go wherever the hosts file or DNS points
+// them), and open in the browser; and a file other than a document must open in Context Raven
 // only where the app's own list of watched folders and openable formats (the mirror) says so.
 // Not tested here (checked by hand in a real session): how a live terminal paints the row, and
 // that macOS really brings Context Raven up.
@@ -11,7 +12,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import {
-  addOffered, inWatchedFolder, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, rowTexts, urlCommand,
+  addOffered, inWatchedFolder, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, plainPath, rowTexts, urlCommand,
 } from '../hooks/register'
 
 const OFFER = 'mcp__context-raven__offer'
@@ -461,12 +462,34 @@ describe('which app opens a file', () => {
     expect(w.reads).toEqual([])
   })
 
-  test('the folder is judged by where the file really is, the file is opened by the path it was offered by', async ($, on) => {
-    // MUTATION: judge the offered path instead of `realPath` → /r/link/shot.png is outside every folder, red.
+  test('a link to a file inside a watched folder: the file is judged and opened by where it really is', async ($, on) => {
+    // MUTATION: openCommands handing Context Raven the offered path instead of `real` → it gets /r/link/shot.png, red.
+    // MUTATION: judge the offered path instead of `real` → /r/link/shot.png is outside every folder, the default app opens it, red.
     const LINKED = '/r/link/shot.png'
     const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: SHOT } })
     await press($, LINKED)
-    expect(w.runs).toEqual([MAC_OPEN_RAVEN(LINKED)])
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(SHOT)])
+  })
+
+  test('a link out of a watched folder: the default app opens it by the path it was offered by', async ($, on) => {
+    const LINKED = '/r/docs/review/outside.png'
+    const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: OUTSIDE } })
+    await press($, LINKED)
+    expect(w.runs).toEqual([['open', LINKED]])
+  })
+
+  test('whether a file is a document is judged on where it really is, not on the name of the link', async ($, on) => {
+    // MUTATION: `routeToRaven` and `opensInRaven` testing the offered path for a document → x.png (really notes.md) goes to the default app, red.
+    const PNG_LINK = '/elsewhere/x.png'
+    const MD_LINK = '/elsewhere/y.md'
+    const NOTES = '/elsewhere/notes.md'
+    const w = world(on, [...ALL, PNG_LINK, MD_LINK], false, [], { mirror: MIRROR_OPENS, real: { [PNG_LINK]: NOTES, [MD_LINK]: OUTSIDE } })
+    await start($)
+    await offer($, [item(PNG_LINK, 'Notes'), item(MD_LINK, 'Pic')])
+    const ui = await band($)
+    await ui.press({ key: `file:${PNG_LINK}` })
+    await ui.press({ key: `file:${MD_LINK}` })
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(NOTES), ['open', MD_LINK]])
   })
 
   test('when Context Raven cannot open the media file, the default app does', async ($, on) => {
@@ -499,6 +522,15 @@ describe('which app opens a file', () => {
       ['powershell.exe', true, FILE],
       ['rundll32.exe', undefined, OTHER],
     ])
+  })
+
+  test('on Windows a file on a mapped drive is judged and opened by its UNC path, without the long-path prefix', async ($, on) => {
+    // MUTATION: `plainPath` leaving `\\?\UNC\` as it is → the file is outside \\srv\share\proj and Context Raven's opener is not run, red.
+    const MAPPED = 'Z:\\Shot.png'
+    const mirror = '{"version":1,"folders":[{"name":"proj","path":"\\\\\\\\srv\\\\share\\\\proj"}],"opens":["png"]}'
+    const w = world(on, [MAPPED], false, [], { platform: 'windows', mirror, real: { [MAPPED]: '\\\\?\\UNC\\srv\\share\\proj\\Shot.png' } })
+    await press($, MAPPED)
+    expect(w.runs.map(run => [run[0], run.at(-1)])).toEqual([['powershell.exe', '\\\\srv\\share\\proj\\Shot.png']])
   })
 
   test('on Linux there is no app, so the mirror is not read and the default app opens the file', async ($, on) => {
@@ -601,6 +633,17 @@ describe('the address and mirror rules', () => {
     expect(parseMirror('{"version":1,"folders":[],"opens":"png"}')).toEqual({ folders: [] })
     expect(parseMirror('{"version":1,"folders":[],"opens":[]}')).toEqual({ folders: [], opens: [] })
     for (const bad of ['', 'null', '[]', '{"version":1}', '{"version":"1","folders":[]}', '{"version":1,"folders":[{"path":7}]}']) expect(parseMirror(bad)).toBeUndefined()
+  })
+
+  test('plainPath and the Windows comparison: a long-path prefix is dropped as the app drops it', () => {
+    // MUTATION: drop the `\\?\X:\` rule in plainPath → the second row stays prefixed and is outside C:\proj, red.
+    expect(plainPath('\\\\?\\UNC\\srv\\share\\a.png', 'windows')).toBe('\\\\srv\\share\\a.png')
+    expect(plainPath('\\\\?\\C:\\proj\\a.png', 'windows')).toBe('C:\\proj\\a.png')
+    expect(plainPath('\\\\srv\\share\\a.png', 'windows')).toBe('\\\\srv\\share\\a.png')
+    expect(plainPath('/r/\\\\?\\x', 'macos')).toBe('/r/\\\\?\\x')
+    expect(inWatchedFolder('\\\\?\\UNC\\Srv\\Share\\proj\\a.png', ['\\\\srv\\share\\proj'], 'windows')).toBe(true)
+    expect(inWatchedFolder('\\\\?\\C:\\proj\\a.png', ['C:\\proj'], 'windows')).toBe(true)
+    expect(inWatchedFolder('\\\\srv\\share\\proj2\\a.png', ['\\\\srv\\share\\proj'], 'windows')).toBe(false)
   })
 
   test('inWatchedFolder: inside, not the folder itself, not a name that only starts alike', () => {
