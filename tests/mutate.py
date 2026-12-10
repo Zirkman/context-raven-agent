@@ -1,6 +1,7 @@
 """Run a clean control and named regressions in disposable repository copies."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -27,22 +28,123 @@ MUTATIONS = {
     "watch-allow-root": ("status.sh", '/|"$home"|/net', '"$home"|/net', "watch-refuse root"),
     "watch-allow-home": ("status.sh", '/|"$home"|/net', "/|/net", "watch-refuse home"),
     "watch-always-open": ("watch.sh", 'if ! "$reveal"; then', "if false; then", "watch-suppressed"),
+    "watch-request-late": (
+        "watch.sh", "if ! handoff; then",
+        'if [ -n "$request_file" ]; then mv -- "$request_file" "$request_file.late"; fi\n'
+        'handoff\nresult=$?\n'
+        'if [ -n "$request_file" ]; then mv -- "$request_file.late" "$request_file"; fi\n'
+        'if [ "$result" -ne 0 ]; then',
+        "watch-request-before-open",
+    ),
+    "watch-request-wrong-path": (
+        "watch.sh", "RAVEN_REQUEST_PATH=$dir", "RAVEN_REQUEST_PATH=$dir/other", "watch-request-json",
+    ),
+    "watch-request-no-id": (
+        "watch.sh", 'url="$url&request=${request%.json}"', ":", "watch-request-id",
+    ),
+    "watch-request-seconds": ("watch.sh", 'createdAt="${seconds}000"', 'createdAt="$seconds"', "watch-request-timestamp"),
+    "watch-request-direct-write": (
+        "watch.sh", 'mv -f -- "$tmp" "$file"', '(umask 077; cat "$tmp" > "$file")', "watch-request-atomic",
+    ),
+    "watch-request-public-mode": (
+        "watch.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "watch-request-mode",
+    ),
+    "watch-request-id-on-write-failure": (
+        "watch.sh", '            url="$url&request=${request%.json}"\n        fi',
+        '            url="$url&request=${request%.json}"\n        else\n'
+        '            url="$url&request=missing"\n        fi',
+        "watch-write-failure",
+    ),
+    "watch-request-without-app": (
+        "watch.sh", "'status=app-missing '*|", "", "watch-app-missing",
+    ),
+    "watch-request-for-watched": (
+        "watch.sh", "'status=app-missing '*|'status=watched '*|'status=inside '*) ;;",
+        "'status=app-missing '*|'status=inside '*) ;;", "watch-reveal-watched",
+    ),
+    "watch-request-for-inside": (
+        "watch.sh", "'status=app-missing '*|'status=watched '*|'status=inside '*) ;;",
+        "'status=app-missing '*|'status=watched '*) ;;", "watch-reveal-inside",
+    ),
+    "watch-request-leaked-on-handoff-failure": (
+        "watch.sh", '    if [ -n "$request_file" ]; then rm -f -- "$request_file" 2>/dev/null || :; fi', "",
+        "watch-failed-handoff-request",
+    ),
+    "watch-request-cached-lookup": (
+        "watch.sh", 'status=$(raven_status_main "$dir")', 'status=$(raven_status_main --cached "$dir")',
+        "watch-custom-location-id",
+    ),
+    "watch-cached-lookup-comment": (
+        "watch.sh", "# The cached lookup would wrongly report the app missing outside the standard folders and skip the request.",
+        "# The cached lookup only checks standard bundle locations on macOS.", "watch-cached-lookup-comment",
+    ),
+    "skill-open-command": (
+        "plugins/context-raven/skills/context-raven/SKILL.md",
+        "The open commands hand the file directly to Context Raven.",
+        "The View row opens Markdown, HTML and extensions in the app's `opens` list.", "skill-open-command",
+    ),
     "open-wrong-app": ("open.sh", 'open -a "$raven_app" "$file"', 'open "$file"', "open-file-args"),
     "feedback-no-consent": ("feedback.sh", 'if ! "$confirmed"; then', "if false; then", "feedback-before-consent-requests"),
     "feedback-file-message": ("feedback.sh", '--form-string "message=$message"', '--form "message=$message"', "feedback-message"),
     "feedback-wrong-success-exit": ("feedback.sh", '200) "$server_success" ;;', "200) false ;;", "feedback-success-exit"),
     "feedback-retry": ("feedback.sh", "--retry 0", "--retry 1 --retry-delay 1", "feedback-429-request-count"),
     "feedback-no-limits": ("feedback.sh", '[ "$total_bytes" -le 10485760 ]', "true", "feedback-image-size"),
-    "auto-no-flag": ("auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0', ":", "auto-no-flag"),
+    "auto-opt-in": (
+        "auto-watch.sh", '[ ! -f "$config/no-auto-watch" ] || exit 0',
+        '[ ! -f "$config/no-auto-watch" ] || exit 0\n'
+        'if [ ! -e "$asked" ] && [ ! -f "$config/auto-watch" ]; then exit 0; fi', "auto-default",
+    ),
+    "auto-ignore-opt-out": ("auto-watch.sh", '[ ! -f "$config/no-auto-watch" ] || exit 0', ":", "auto-opt-out"),
     "auto-subdir": ("auto-watch.sh", '[ "$root" = "$dir" ] || exit 0', ":", "auto-subdir"),
+    "auto-allow-linked-worktree": (
+        "auto-watch.sh", '[ "$git_dir" = "$common_dir" ] || exit 0', ":", "auto-linked-worktree",
+    ),
+    "auto-compare-relative-git-dirs": (
+        "auto-watch.sh", '    git_dir=$(raven_dir "$git_dir") || exit 0\n    common_dir=$(raven_dir "$common_dir") || exit 0\n',
+        "", "auto-default",
+    ),
+    "auto-allow-old-version": (
+        "auto-watch.sh", "supported = $1 > 0", "supported = $3 == 14 || $1 > 0", "auto-old-version",
+    ),
+    "auto-allow-prerelease": (
+        "auto-watch.sh", r'$3 == 15 && $0 !~ /^[0-9]+\.[0-9]+\.[0-9]+-/', "$3 == 15", "auto-old-version",
+    ),
+    "auto-allow-unknown-version": (
+        "auto-watch.sh", "NR != 1 || !supported", 'NR != 1 || (!supported && $0 != "unknown")', "auto-unknown-version",
+    ),
+    "auto-skip-legacy-opt-out": (
+        "auto-watch.sh", '[ ! -f "$config/auto-watch" ] && [ ! -f "$migrated" ]', "false", "auto-legacy-off",
+    ),
+    "auto-drop-legacy-opt-out-write": (
+        "auto-watch.sh", ': > "$config/no-auto-watch"', ":", "auto-legacy-off marker missing",
+    ),
+    "auto-ignore-legacy-opt-in": (
+        "auto-watch.sh", '[ ! -f "$config/auto-watch" ] && [ ! -f "$migrated" ]',
+        '[ ! -f "$migrated" ]', "auto-legacy-on",
+    ),
+    "auto-repeat-legacy-migration": (
+        "auto-watch.sh", '        (umask 077; touch "$migrated")', "        :", "auto-legacy-reenabled",
+    ),
+    "auto-migrate-without-lock": (
+        "auto-watch.sh", "if legacy_opt_out; then\n    lock_asked", "if legacy_opt_out; then\n    :", "auto-legacy-lock",
+    ),
+    "auto-migrate-fresh-ledger": (
+        "auto-watch.sh", '[ -f "$migrated" ] || (umask 077; touch "$migrated") || exit 0', ":",
+        "auto-fresh-repeat was opted out",
+    ),
+    "auto-enable-lose-legacy-opt-in": (
+        "plugins/context-raven/skills/context-raven/SKILL.md",
+        'touch "$config/auto-watch" && rm -f "$config/no-auto-watch" # Enable auto-watch',
+        'rm -f "$config/no-auto-watch" # Enable auto-watch', "auto-enable-before-migration",
+    ),
     "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-second"),
     "auto-watch-temp": ("auto-watch.sh", '"$temp_root"/*) exit 0 ;;', '"$temp_root"/*) ;;', "auto-temp"),
     "auto-diagnostic-ignored": (
         "auto-watch.sh", 'if [ ! -f "$config/auto-watch-diagnostic" ]; then', "if true; then", "auto-temp-diagnostic",
     ),
-    "auto-diagnostic-enables": (
-        "auto-watch.sh", '[ -f "$config/auto-watch" ] || exit 0',
-        '[ -f "$config/auto-watch" ] || [ -f "$config/auto-watch-diagnostic" ] || exit 0', "auto-diagnostic-alone",
+    "auto-diagnostic-overrides-opt-out": (
+        "auto-watch.sh", '[ ! -f "$config/no-auto-watch" ] || exit 0',
+        '[ ! -f "$config/no-auto-watch" ] || [ -f "$config/auto-watch-diagnostic" ] || exit 0', "auto-diagnostic-opt-out",
     ),
     "hook-force-bash": (
         "plugins/context-raven/hooks/hooks.json", '"type": "command",',
@@ -220,6 +322,40 @@ MUTATIONS = {
     ),
 }
 
+REGISTER = "plugins/context-raven/hooks/register.tsx"
+OPENS_RULE = "  return extension !== undefined && (mirror?.opens?.includes(extension) ?? false)"
+MOD_MUTATIONS = {
+    "view-listed-inside": (REGISTER, OPENS_RULE, "  return false", "an extension the app opens, inside a watched folder"),
+    "view-require-folder": (
+        REGISTER, OPENS_RULE,
+        "  if (!path.startsWith('/r/docs/') && !path.startsWith('/r/shared/')) return false\n" + OPENS_RULE,
+        "a listed extension outside every watched folder opens in Context Raven",
+    ),
+    "view-reject-bad-folder": (
+        REGISTER, "  if (!Array.isArray(mirror.opens)) return {}",
+        "  const { folders } = json as { folders?: unknown }\n"
+        "  if (!Array.isArray(folders) || folders.some(folder => typeof folder?.path !== 'string')) return undefined\n"
+        "  if (!Array.isArray(mirror.opens)) return {}",
+        "a malformed folder entry leaves routing by opens intact",
+    ),
+    "view-assume-opens-for-old-mirror": (
+        REGISTER, OPENS_RULE, OPENS_RULE.replace("?? false", "?? (mirror !== undefined)"),
+        "a mirror without `opens` (an older app) sends a PNG to the default app",
+    ),
+    "view-assume-opens-without-mirror": (
+        REGISTER, OPENS_RULE, OPENS_RULE.replace("?? false", "?? (mirror === undefined)"),
+        "a mirror that is absent keeps the default app for a PNG",
+    ),
+    "view-accept-unlisted": (
+        REGISTER, OPENS_RULE, "  return extension !== undefined && mirror?.opens !== undefined",
+        "an extension the app does not list goes to the default app",
+    ),
+    "view-send-documents-to-default": (
+        REGISTER, "  if (isDocument(real)) return true", "  if (isDocument(real)) return false",
+        "Markdown and HTML open in Context Raven wherever they lie",
+    ),
+}
+
 WINDOWS_MUTATIONS = {
     "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
     "windows-status-ignore-marker": (
@@ -241,6 +377,28 @@ WINDOWS_MUTATIONS = {
     "windows-watch-unescaped-apostrophe": (
         "watch.ps1", "if ($character -cmatch '^[A-Za-z0-9._~-]$')",
         "if ($character -eq [char] 39 -or $character -cmatch '^[A-Za-z0-9._~-]$')", "watch-url",
+    ),
+    "windows-watch-request-late": (
+        "watch.ps1", '            [IO.File]::Move($tempFile, $destination)',
+        '            [IO.File]::Move($tempFile, "$destination.late")', "windows-watch-request-before-open",
+    ),
+    "windows-watch-request-wrong-path": (
+        "watch.ps1", "                path = $directory", "                path = $directory + 'x'", "windows-watch-request-json",
+    ),
+    "windows-watch-request-no-id": (
+        "watch.ps1", '            $url += "&request=$uuid"', "", "windows-watch-request-id",
+    ),
+    "windows-watch-request-for-watched": (
+        "watch.ps1", "if ($status.Status -notin @('app-missing', 'watched', 'inside')) {",
+        "if ($status.Status -notin @('app-missing', 'inside')) {", "windows-watch-reveal-watched",
+    ),
+    "windows-watch-request-for-inside": (
+        "watch.ps1", "if ($status.Status -notin @('app-missing', 'watched', 'inside')) {",
+        "if ($status.Status -notin @('app-missing', 'watched')) {", "windows-watch-reveal-inside",
+    ),
+    "windows-watch-request-id-on-write-failure": (
+        "watch.ps1", "    } catch {\n        if ($tempFile)", '    } catch {\n        $url += "&request=missing"\n        if ($tempFile)',
+        "windows-watch-write-failure",
     ),
     "windows-install-no-consent": (
         "install.ps1", "if ($args.Count -ne 1 -or $args[0] -cne '--yes') {", "if ($false) {", "windows-install-consent",
@@ -378,10 +536,17 @@ def checkout(source, target, catalog):
     shutil.copyfile(catalog, target / ".agents/plugins/marketplace.json")
 
 
-def run(tree, windows_exe):
-    command = [windows_exe, "-NoProfile", "-File", "tests/windows.ps1"] if windows_exe else ["sh", "tests/run.sh"]
+def run(tree, windows_exe, *, mod=False):
+    env = os.environ.copy()
+    if windows_exe:
+        command = [windows_exe, "-NoProfile", "-File", "tests/windows.ps1"]
+    elif mod:
+        command = ["claude", "plugin", "test", "plugins/context-raven"]
+        env["CLAUDE_CONFIG_DIR"] = str(tree / ".claude-check")
+    else:
+        command = ["sh", "tests/run.sh"]
     return subprocess.run(
-        command, cwd=tree, text=True, stdout=subprocess.PIPE,
+        command, cwd=tree, env=env, text=True, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, timeout=180, check=False,
     )
 
@@ -393,7 +558,7 @@ parser.add_argument("--windows-exe", help="run Windows mutations with this Power
 args = parser.parse_args()
 source = Path(__file__).resolve().parents[1]
 catalog = (args.catalog or source / ".agents/plugins/marketplace.json").resolve(strict=True)
-mutations = WINDOWS_MUTATIONS if args.windows_exe else MUTATIONS
+mutations = WINDOWS_MUTATIONS if args.windows_exe else {**MUTATIONS, **MOD_MUTATIONS}
 cases = mutations if args.cases == ["all"] else args.cases
 with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory:
     parent = Path(directory)
@@ -416,8 +581,10 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
         path.write_text(mutated, encoding="utf-8")
-        result = run(tree, args.windows_exe)
-        match = re.search(fr"FAIL {re.escape(assertion)}[^\r\n]*", result.stdout)
+        mod = name in MOD_MUTATIONS
+        prefix = r"\(fail\) [^\r\n]*" if mod else "FAIL "
+        result = run(tree, args.windows_exe, mod=mod)
+        match = re.search(fr"{prefix}{re.escape(assertion)}[^\r\n]*", result.stdout)
         if result.returncode != 1 or not match:
             print(result.stdout, end="", flush=True)
             raise SystemExit(f"FAIL {name}: expected failing assertion {assertion!r}")

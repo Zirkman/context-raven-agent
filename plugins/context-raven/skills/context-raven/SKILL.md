@@ -82,10 +82,14 @@ clients, only the path. Open a Markdown or HTML file in Context Raven only if as
 2. Run the app check above for the chosen folder. Resolve `app-missing` before the handoff.
 3. Run the watch command. If the folder is covered, report its watched root.
    Add `--reveal` only if the user asks to show it in the app.
-4. Tell the user that Context Raven asks for confirmation before adding a new
-   eligible folder. A successful handoff means the OS accepted the link. Run
-   status again after a handoff failure or if the user asks you to verify that
-   the app added the folder.
+4. Run status after a failed handoff or to verify the app added the folder.
+
+When adding a folder, the plugin writes its absolute path and timestamp to
+`watch-requests/<uuid>.json` beside `watched-folders.json` before opening the link.
+App data is in `~/Library/Application Support/com.contextraven.desktop` on macOS
+and `%APPDATA%\com.contextraven.desktop` on Windows. Context Raven 0.1.15 or later
+adds the folder without asking when it accepts the request. Regular links ask by
+default, including links from elsewhere and the fallback if the write fails.
 
 ## Open a file
 
@@ -93,18 +97,14 @@ clients, only the path. Open a Markdown or HTML file in Context Raven only if as
 |---|---|
 | `"$skill_dir/scripts/open.sh" "/absolute/path/to/file.md"` | `& "$skillDir/scripts/open.ps1" 'C:\absolute\path\to\file.md'` |
 
-Context Raven opens any Markdown or HTML file, inside or outside a watched folder.
-A file outside watched folders opens as a standalone document. Never tell the user
-the file may not open because its folder is unwatched.
+The open commands hand the file directly to Context Raven.
 
 1. Run the app check above. Resolve `app-missing` before the handoff.
 2. Find the project's Git root (`git -C "<file's folder>" rev-parse --show-toplevel`).
    Fall back to the working folder if it contains the file. Otherwise skip to step 4.
 3. Check the project folder with `--cached`. If it is `not-watched`, run the
-   watch command on it first, without asking in chat: Context Raven itself asks
-   the user before it adds the folder (or adds it directly when the user turned
-   on "Add folders from links without asking"). Tell the user in one line that
-   the app may ask. For `watched`, `inside` or `unknown`, do not run watch.
+   watch command as described above. For `watched`, `inside` or `unknown`,
+   proceed to the open command.
 4. Open the file with the command above. On success, report the handoff.
    If the handoff fails, the command clears the marker. Run status again.
 
@@ -129,17 +129,17 @@ the file may not open because its folder is unwatched.
 
 ## Auto-watch at session start
 
-The Claude Code hook starts disabled on macOS. It skips projects in temp folders.
-Diagnostic mode also watches those, such as agents' scratch repositories. Turn it
-on only when the user explicitly asks. Run the line for the desired action.
+The Claude Code hook defaults to on with Context Raven 0.1.15 or later on macOS
+and preserves previous opt-outs. It skips linked Git worktrees and temp folders.
+Diagnostic mode includes temp folders and respects the opt-out.
+
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
 mkdir -p "$config"
-touch "$config/auto-watch"    # Enable
-rm -f "$config/auto-watch"*   # Disable, diagnostic mode included
-touch "$config/auto-watch" "$config/auto-watch-diagnostic"   # Diagnostic mode on
-rm -f "$config/auto-watch-diagnostic"   # Diagnostic mode off
+touch "$config/no-auto-watch"          # Disable auto-watch
+touch "$config/auto-watch" && rm -f "$config/no-auto-watch" # Enable auto-watch
+touch "$config/auto-watch-diagnostic"  # Include temp folders
+rm -f "$config/auto-watch-diagnostic"  # Skip temp folders
 ```
 
-The hook records each Git project root it asks the app about in `asked`.
-Codex users can add a `SessionStart` hook in `~/.codex/hooks.json` using the README entry.
+The hook records attempted Git roots in `asked`. See the README for Codex setup.

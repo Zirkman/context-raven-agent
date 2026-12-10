@@ -4,7 +4,7 @@
 // Also: a page on a local development server must reach the row only from an address on this
 // machine or a name reserved for local development (those go wherever the hosts file or DNS points
 // them), and open in the browser; and a file other than a document must open in Context Raven
-// only where the app's own list of watched folders and openable formats (the mirror) says so.
+// when its extension appears in the app's list of openable formats (the mirror).
 // Not tested here (checked by hand in a real session): how a live terminal paints the row, and
 // that macOS really brings Context Raven up.
 
@@ -12,7 +12,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import {
-  addOffered, inWatchedFolder, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, plainPath, rowTexts, urlCommand,
+  addOffered, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, plainPath, rowTexts, urlCommand,
 } from '../hooks/register'
 
 const OFFER = 'mcp__context-raven__offer'
@@ -248,10 +248,9 @@ describe('clicking', () => {
 const DEV = 'http://localhost:5173/settings'
 const devButton = (url: string) => ({ key: `url:${url}` })
 const MAC_OPEN_RAVEN = (path: string) => ['open', '-a', 'Context Raven', path]
-const GIF = '/r/docs/review/anim.gif'
-const NEAR = '/r/docs2/review/near.png'
+const ZIP = '/r/docs/review/archive.zip'
 const OUTSIDE = '/elsewhere/pic.png'
-const ALL = [MOCK, REPORT, SHOT, GIF, NEAR, OUTSIDE]
+const ALL = [MOCK, REPORT, SHOT, ZIP, OUTSIDE]
 
 describe('a page from a local development server', () => {
   test('an offered local address shows as a button and opens in the browser, the address as its own argument', async ($, on) => {
@@ -406,25 +405,17 @@ describe('which app opens a file', () => {
     expect(w.reads).toEqual([MAC_MIRROR])
   })
 
-  test('outside every watched folder the default app opens it', async ($, on) => {
-    // MUTATION: `inWatchedFolder` answering true → Context Raven is asked to open /elsewhere/pic.png, red.
+  test('a listed extension outside every watched folder opens in Context Raven', async ($, on) => {
     const w = world(on, ALL, false, [], { mirror: MIRROR_OPENS })
     await press($, OUTSIDE)
-    expect(w.runs).toEqual([['open', OUTSIDE]])
-  })
-
-  test('a folder whose name only starts like a watched folder is not inside it', async ($, on) => {
-    // MUTATION: compare the folder without its trailing "/" (`/r/docs` prefix) → /r/docs2/… counts as inside, red.
-    const w = world(on, ALL, false, [], { mirror: MIRROR_OPENS })
-    await press($, NEAR)
-    expect(w.runs).toEqual([['open', NEAR]])
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUTSIDE)])
   })
 
   test('an extension the app does not list goes to the default app, even inside a watched folder', async ($, on) => {
-    // MUTATION: drop the `opens.includes(extension)` test → anim.gif goes to Context Raven, red.
+    // MUTATION: drop the extension check → archive.zip goes to Context Raven, red.
     const w = world(on, ALL, false, [], { mirror: MIRROR_OPENS })
-    await press($, GIF)
-    expect(w.runs).toEqual([['open', GIF]])
+    await press($, ZIP)
+    expect(w.runs).toEqual([['open', ZIP]])
   })
 
   test('a mirror without `opens` (an older app) sends a PNG to the default app', async ($, on) => {
@@ -434,15 +425,20 @@ describe('which app opens a file', () => {
     expect(w.runs).toEqual([['open', SHOT]])
   })
 
+  test('a malformed folder entry leaves routing by opens intact', async ($, on) => {
+    const mirror = '{"version":1,"folders":[{"name":"docs","path":"/r/docs"},{"name":"x"}],"opens":["png"]}'
+    const w = world(on, ALL, false, [], { mirror })
+    await press($, OUTSIDE)
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUTSIDE)])
+  })
+
   const unreadable: [string, string | undefined][] = [
     ['absent', undefined],
     ['cut off', '{"version":1,"folders":['],
     ['another version', '{"version":2,"folders":[{"name":"docs","path":"/r/docs"}],"opens":["png"]}'],
-    ['a folder without a path', '{"version":1,"folders":[{"name":"docs","path":"/r/docs"},{"name":"x"}],"opens":["png"]}'],
   ]
   for (const [what, mirror] of unreadable) {
     test(`a mirror that is ${what} keeps the default app for a PNG, and Markdown still opens in Context Raven`, async ($, on) => {
-      // MUTATION: parseMirror taking the folders and `opens` without the version / path checks → the second and fourth PNG open in Context Raven, red.
       const w = world(on, ALL, false, [], { mirror })
       await start($)
       await offer($, [item(SHOT, 'Pic'), R])
@@ -453,27 +449,29 @@ describe('which app opens a file', () => {
     })
   }
 
-  test('Markdown and HTML open in Context Raven wherever they lie, mirror or not', async ($, on) => {
-    // MUTATION: subject documents to the opens + watched-folder test too → the Markdown outside /r/docs goes to the default app, red.
-    const OUT_MD = '/elsewhere/notes.md'
-    const w = world(on, [...ALL, OUT_MD], false, [], { mirror: MIRROR_OPENS })
-    await press($, OUT_MD)
-    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUT_MD)])
+  test('Markdown and HTML open in Context Raven wherever they lie', async ($, on) => {
+    const OUT_MD = '/elsewhere/notes.markdown'
+    const OUT_HTML = '/elsewhere/view.htm'
+    const w = world(on, [...ALL, OUT_MD, OUT_HTML], false, [], { mirror: MIRROR_OPENS })
+    await start($)
+    await offer($, [item(OUT_MD, 'Notes'), item(OUT_HTML, 'Page')])
+    const ui = await band($)
+    await ui.press({ key: 'file:' + OUT_MD })
+    await ui.press({ key: 'file:' + OUT_HTML })
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUT_MD), MAC_OPEN_RAVEN(OUT_HTML)])
     expect(w.reads).toEqual([])
   })
 
-  test('a link to a file inside a watched folder: the file is judged and opened by where it really is', async ($, on) => {
-    // MUTATION: openCommands handing Context Raven the offered path instead of `real` → it gets /r/link/shot.png, red.
-    // MUTATION: judge the offered path instead of `real` → /r/link/shot.png is outside every folder, the default app opens it, red.
-    const LINKED = '/r/link/shot.png'
+  test('a link to media is judged by the real extension and opened by the real path', async ($, on) => {
+    const LINKED = '/r/link/shot.link'
     const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: SHOT } })
     await press($, LINKED)
     expect(w.runs).toEqual([MAC_OPEN_RAVEN(SHOT)])
   })
 
-  test('a link out of a watched folder: the default app opens it by the path it was offered by', async ($, on) => {
+  test('the default app gets the offered path for a link to an unlisted extension', async ($, on) => {
     const LINKED = '/r/docs/review/outside.png'
-    const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: OUTSIDE } })
+    const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: ZIP } })
     await press($, LINKED)
     expect(w.runs).toEqual([['open', LINKED]])
   })
@@ -481,15 +479,10 @@ describe('which app opens a file', () => {
   test('whether a file is a document is judged on where it really is, not on the name of the link', async ($, on) => {
     // MUTATION: `routeToRaven` and `opensInRaven` testing the offered path for a document → x.png (really notes.md) goes to the default app, red.
     const PNG_LINK = '/elsewhere/x.png'
-    const MD_LINK = '/elsewhere/y.md'
     const NOTES = '/elsewhere/notes.md'
-    const w = world(on, [...ALL, PNG_LINK, MD_LINK], false, [], { mirror: MIRROR_OPENS, real: { [PNG_LINK]: NOTES, [MD_LINK]: OUTSIDE } })
-    await start($)
-    await offer($, [item(PNG_LINK, 'Notes'), item(MD_LINK, 'Pic')])
-    const ui = await band($)
-    await ui.press({ key: `file:${PNG_LINK}` })
-    await ui.press({ key: `file:${MD_LINK}` })
-    expect(w.runs).toEqual([MAC_OPEN_RAVEN(NOTES), ['open', MD_LINK]])
+    const w = world(on, [...ALL, PNG_LINK], false, [], { mirror: MIRROR_OPENS, real: { [PNG_LINK]: NOTES } })
+    await press($, PNG_LINK)
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(NOTES)])
   })
 
   test('when Context Raven cannot open the media file, the default app does', async ($, on) => {
@@ -506,8 +499,7 @@ describe('which app opens a file', () => {
     expect(w.runs).toEqual([MAC_OPEN_RAVEN(SHOT)])
   })
 
-  test('on Windows the mirror is under %APPDATA%, and paths compare without case or slash direction', async ($, on) => {
-    // MUTATION: `comparable` without `.toLowerCase()` → C:\Users\ann\Proj\Shot.PNG is outside c:\users\ann\proj, red.
+  test('on Windows the mirror is under %APPDATA%, and the listed extension opens anywhere', async ($, on) => {
     const FILE = 'C:\\Users\\ann\\proj\\Shots\\Shot.PNG'
     const OTHER = 'C:\\Users\\ann\\proj2\\x.png'
     const mirror = '{"version":1,"folders":[{"name":"proj","path":"c:\\\\users\\\\ann\\\\PROJ"}],"opens":["png"]}'
@@ -520,12 +512,12 @@ describe('which app opens a file', () => {
     expect(w.reads).toEqual(['C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\watched-folders.json', 'C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\watched-folders.json'])
     expect(w.runs.map(run => [run[0], run[3]?.endsWith('/skills/context-raven/scripts/open.ps1'), run.at(-1)])).toEqual([
       ['powershell.exe', true, FILE],
-      ['rundll32.exe', undefined, OTHER],
+      ['powershell.exe', true, OTHER],
     ])
   })
 
   test('on Windows a file on a mapped drive is judged and opened by its UNC path, without the long-path prefix', async ($, on) => {
-    // MUTATION: `plainPath` leaving `\\?\UNC\` as it is → the file is outside \\srv\share\proj and Context Raven's opener is not run, red.
+    // MUTATION: `plainPath` leaving `\\?\UNC\` as it is → the opener receives the prefix, red.
     const MAPPED = 'Z:\\Shot.png'
     const mirror = '{"version":1,"folders":[{"name":"proj","path":"\\\\\\\\srv\\\\share\\\\proj"}],"opens":["png"]}'
     const w = world(on, [MAPPED], false, [], { platform: 'windows', mirror, real: { [MAPPED]: '\\\\?\\UNC\\srv\\share\\proj\\Shot.png' } })
@@ -626,43 +618,33 @@ describe('the address and mirror rules', () => {
     expect(mirrorLocation('macos', {})).toBeUndefined()
   })
 
-  test('parseMirror keeps the watched folders and the lower-cased opens; a bad opens or a bad file leaves nothing it cannot trust', () => {
-    expect(parseMirror(MIRROR_OPENS)).toEqual({ folders: ['/r/docs', '/r/shared'], opens: ['html', 'md', 'png', 'mp4'] })
-    expect(parseMirror(MIRROR_OLD)).toEqual({ folders: ['/r/docs', '/r/shared'] })
-    expect(parseMirror('{"version":1,"folders":[],"opens":["PNG",3]}')).toEqual({ folders: [], opens: ['png'] })
-    expect(parseMirror('{"version":1,"folders":[],"opens":"png"}')).toEqual({ folders: [] })
-    expect(parseMirror('{"version":1,"folders":[],"opens":[]}')).toEqual({ folders: [], opens: [] })
-    for (const bad of ['', 'null', '[]', '{"version":1}', '{"version":"1","folders":[]}', '{"version":1,"folders":[{"path":7}]}']) expect(parseMirror(bad)).toBeUndefined()
+  test('parseMirror lowercases opens and ignores folders', () => {
+    expect(parseMirror(MIRROR_OPENS)).toEqual({ opens: ['html', 'md', 'png', 'mp4'] })
+    expect(parseMirror(MIRROR_OLD)).toEqual({})
+    expect(parseMirror('{"version":1,"opens":["PNG",3]}')).toEqual({ opens: ['png'] })
+    expect(parseMirror('{"version":1,"folders":null,"opens":["png"]}')).toEqual({ opens: ['png'] })
+    expect(parseMirror('{"version":1,"folders":[],"opens":"png"}')).toEqual({})
+    expect(parseMirror('{"version":1,"folders":[],"opens":[]}')).toEqual({ opens: [] })
+    for (const bad of ['', 'null', '[]', '{"version":"1","folders":[]}']) expect(parseMirror(bad)).toBeUndefined()
   })
 
-  test('plainPath and the Windows comparison: a long-path prefix is dropped as the app drops it', () => {
-    // MUTATION: drop the `\\?\X:\` rule in plainPath → the second row stays prefixed and is outside C:\proj, red.
+  test('plainPath: a long-path prefix is dropped as the app drops it', () => {
     expect(plainPath('\\\\?\\UNC\\srv\\share\\a.png', 'windows')).toBe('\\\\srv\\share\\a.png')
     expect(plainPath('\\\\?\\C:\\proj\\a.png', 'windows')).toBe('C:\\proj\\a.png')
     expect(plainPath('\\\\srv\\share\\a.png', 'windows')).toBe('\\\\srv\\share\\a.png')
     expect(plainPath('/r/\\\\?\\x', 'macos')).toBe('/r/\\\\?\\x')
-    expect(inWatchedFolder('\\\\?\\UNC\\Srv\\Share\\proj\\a.png', ['\\\\srv\\share\\proj'], 'windows')).toBe(true)
-    expect(inWatchedFolder('\\\\?\\C:\\proj\\a.png', ['C:\\proj'], 'windows')).toBe(true)
-    expect(inWatchedFolder('\\\\srv\\share\\proj2\\a.png', ['\\\\srv\\share\\proj'], 'windows')).toBe(false)
   })
 
-  test('inWatchedFolder: inside, not the folder itself, not a name that only starts alike', () => {
-    expect(inWatchedFolder('/r/docs/a/b.png', ['/r/docs'], 'macos')).toBe(true)
-    expect(inWatchedFolder('/r/docs', ['/r/docs'], 'macos')).toBe(false)
-    expect(inWatchedFolder('/r/docs2/b.png', ['/r/docs'], 'macos')).toBe(false)
-    expect(inWatchedFolder('/r/Docs/b.png', ['/r/docs'], 'macos')).toBe(false)
-    expect(inWatchedFolder('/r/anything.png', ['/'], 'macos')).toBe(true)
-    expect(inWatchedFolder('d:\\work\\a.png', ['D:\\Work\\'], 'windows')).toBe(true)
-    expect(inWatchedFolder('//?/d:/x.png'.replace(/\//g, '\\'), ['D:\\'], 'windows')).toBe(true)
-  })
-
-  test('opensInRaven: documents always; another file by extension (any case) and folder; nothing without opens', () => {
+  test('opensInRaven: documents always; other files by extension (any case)', () => {
     const mirror = parseMirror(MIRROR_OPENS)
-    expect(opensInRaven('/elsewhere/x.MD', 'macos', undefined)).toBe(true)
-    expect(opensInRaven('/r/docs/SHOT.PNG', 'macos', mirror)).toBe(true)
-    expect(opensInRaven('/r/docs/noextension', 'macos', mirror)).toBe(false)
-    expect(opensInRaven('/r/docs/shot.png', 'macos', parseMirror(MIRROR_OLD))).toBe(false)
-    expect(opensInRaven('/r/docs/shot.png', 'macos', undefined)).toBe(false)
+    for (const one of [mirror, parseMirror(MIRROR_OLD), parseMirror('{"version":1,"folders":[],"opens":[]}'), undefined]) {
+      expect(opensInRaven('/elsewhere/x.MD', one)).toBe(true)
+      expect(opensInRaven('/elsewhere/x.HTML', one)).toBe(true)
+    }
+    expect(opensInRaven('/r/docs/SHOT.PNG', mirror)).toBe(true)
+    expect(opensInRaven('/r/docs/noextension', mirror)).toBe(false)
+    expect(opensInRaven('/r/docs/shot.png', parseMirror(MIRROR_OLD))).toBe(false)
+    expect(opensInRaven('/r/docs/shot.png', undefined)).toBe(false)
   })
 })
 

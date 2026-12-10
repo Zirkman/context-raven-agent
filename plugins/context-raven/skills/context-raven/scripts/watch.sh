@@ -40,7 +40,8 @@ if ! raven_watchable_dir "$dir"; then
     printf '%s\n' 'Choose a local folder below the filesystem root and outside the home folder itself.' >&2
     exit 2
 fi
-status=$(raven_status_main --cached "$dir")
+# The cached lookup would wrongly report the app missing outside the standard folders and skip the request.
+status=$(raven_status_main "$dir")
 case "$status" in
     'status=watched '*|'status=inside '*)
         if ! "$reveal"; then
@@ -66,6 +67,55 @@ if "$print_url"; then
     printf '%s\n' "$url"
     exit 0
 fi
+
+write_request() (
+    mirror=$(raven_mirror_path)
+    [ -n "$mirror" ] || exit 1
+    data_dir=$(dirname -- "$mirror") || exit 1
+    requests="$data_dir/watch-requests"
+    if [ -r /proc/sys/kernel/random/uuid ]; then
+        IFS= read -r uuid < /proc/sys/kernel/random/uuid || exit 1
+    else
+        uuid=$(uuidgen) || exit 1
+        uuid=$(printf '%s' "$uuid" | LC_ALL=C tr 'A-F' 'a-f') || exit 1
+    fi
+    seconds=$(date +%s) || exit 1
+    case "$seconds" in ''|*[!0-9]*) exit 1 ;; esac
+
+    umask 077
+    mkdir -p -- "$requests" || exit 1
+    file="$requests/$uuid.json"
+    [ ! -e "$file" ] && [ ! -L "$file" ] || exit 1
+    tmp=$(mktemp "$requests/.request.XXXXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' 0
+    trap 'exit 1' 1 2 15
+    LC_ALL=C RAVEN_REQUEST_PATH=$dir awk -v createdAt="${seconds}000" '
+        BEGIN {
+            path = ENVIRON["RAVEN_REQUEST_PATH"]
+            for (i = 1; i < 32; i++) control[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            printf "{\"path\":\""
+            for (i = 1; i <= length(path); i++) {
+                char = substr(path, i, 1)
+                if (char == "\"" || char == "\\") printf "\\%s", char
+                else if (char in control) printf "%s", control[char]
+                else printf "%s", char
+            }
+            printf "\",\"createdAt\":%s}\n", createdAt
+        }
+    ' > "$tmp" && mv -f -- "$tmp" "$file" || exit 1
+    printf '%s\n' "$file"
+)
+
+request_file=
+case "$status" in
+    'status=app-missing '*|'status=watched '*|'status=inside '*) ;;
+    *)
+        if request_file=$(write_request 2>/dev/null); then
+            request=${request_file##*/}
+            url="$url&request=${request%.json}"
+        fi
+        ;;
+esac
 handoff() {
     case "$(uname -s)" in
         Darwin) open "$url" ;;
@@ -73,7 +123,8 @@ handoff() {
     esac
 }
 if ! handoff; then
+    if [ -n "$request_file" ]; then rm -f -- "$request_file" 2>/dev/null || :; fi
     raven_app_marker remove || :
     exit 1
 fi
-printf '%s\n' 'Context Raven will ask before adding a new eligible folder.'
+printf '%s\n' 'Sent the folder to Context Raven.'
