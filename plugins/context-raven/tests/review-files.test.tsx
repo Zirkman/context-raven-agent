@@ -11,7 +11,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import {
-  addOffered, inWatchedFolder, labelsFor, MAX_FILES, MAX_LABEL, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, rowTexts, urlCommand,
+  addOffered, inWatchedFolder, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, rowTexts, urlCommand,
 } from '../hooks/register'
 
 const OFFER = 'mcp__context-raven__offer'
@@ -54,7 +54,11 @@ function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = fa
   const platform = setup.platform ?? 'macos'
   const env: Record<string, string> = { HOME: '/Users/ann', APPDATA: 'C:\\Users\\ann\\AppData\\Roaming', ...setup.env }
   const mirrorAt = env.CONTEXT_RAVEN_MIRROR ?? (platform === 'windows' ? `${env.APPDATA}\\com.contextraven.desktop\\watched-folders.json` : MAC_MIRROR)
-  on('tool.register', ($, e) => ({ value: { name: `mcp__context-raven__${(e as { name: string }).name}` } }) as never)
+  const registered: { name: string; description: string }[] = []
+  on('tool.register', ($, e) => {
+    registered.push(e as never)
+    return { value: { name: `mcp__context-raven__${(e as { name: string }).name}` } } as never
+  })
   on('fs.exists', ($, e) => ({ value: present.has(plain((e as { path: string }).path)) || dirs.includes(plain((e as { path: string }).path)) }) as never)
   on('fs.stat', ($, e) => {
     const path = plain((e as { path: string }).path)
@@ -81,7 +85,7 @@ function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = fa
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.compose', () => ({ sections: [{ id: 'core', text: 'core', scope: 'session' }] }) as never)
   on('tool.offer', () => ({ isOffered: true }) as never)
-  return { runs, toasts, present, reads }
+  return { runs, toasts, present, reads, registered }
 }
 
 const start = ($: any) => $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
@@ -325,6 +329,67 @@ describe('a page from a local development server', () => {
   })
 })
 
+const page = (n: number, label = `Page ${n}`) => ({ url: `http://localhost:${5170 + n}/`, label })
+const pageKey = (n: number) => devButton(`http://localhost:${5170 + n}/`)
+
+describe('how many pages the row holds', () => {
+  test('a page past the limit pushes the oldest page out, and the files stay', async ($, on) => {
+    // MUTATION: addOffered without the MAX_PAGES filter → Page 1 stays in the row (4 pages), red.
+    world(on)
+    await start($)
+    await offer($, [M, page(1)])
+    for (const n of [2, 3, 4]) await offer($, [page(n)])
+    const ui = await band($)
+    expect(await ui.find(pageKey(1))).toBeUndefined()
+    for (const n of [2, 3, 4]) expect(await ui.find(pageKey(n))).toBeDefined()
+    expect(await ui.find({ key: `file:${MOCK}` })).toBeDefined()
+    expect(MAX_PAGES).toBe(3)
+  })
+
+  test('the tool description tells the agent both limits', async ($, on) => {
+    // MUTATION: drop the limits sentence from OFFER_DESCRIPTION → the text no longer names 3 pages or 12 entries, red.
+    const w = world(on)
+    await start($)
+    const text = w.registered.find(one => one.name === 'offer')?.description ?? ''
+    expect(text).toContain(`at most ${MAX_PAGES} pages`)
+    expect(text).toContain(`at most ${MAX_FILES} entries`)
+  })
+
+  test('one call with more pages than the limit is refused, and nothing in it is offered', async ($, on) => {
+    // MUTATION: drop the page count check in parseOffer → the call is accepted, `refused` false (Page 1 is then pushed out by the cap).
+    world(on)
+    await start($)
+    expect(refused(await offer($, [M, page(1), page(2), page(3), page(4)]))).toBe(true)
+    const ui = await band($)
+    expect(await ui.find({ key: `file:${MOCK}` })).toBeUndefined()
+    expect(await ui.find(pageKey(1))).toBeUndefined()
+    // The same page named twice counts once: three distinct pages are fine.
+    expect(refused(await offer($, [page(1), page(2), page(2), page(3)]))).toBe(false)
+  })
+
+  test('the same page offered again, in any spelling, replaces its entry and moves to the end', async ($, on) => {
+    // MUTATION: parseLocalUrl returning the text as given instead of the parsed address → two entries for one page, red.
+    world(on)
+    await start($)
+    await offer($, [{ url: 'http://localhost:5173', label: 'First' }, { url: 'http://localhost/a', label: 'Default port' }])
+    await offer($, [{ url: 'HTTP://LOCALHOST:5173/', label: 'Second' }, { url: 'http://localhost:80/a', label: 'Default port again' }])
+    const ui = await band($)
+    expect((await ui.find(devButton('http://localhost:5173/')))?.text).toBe('Second')
+    expect((await ui.find(devButton('http://localhost/a')))?.text).toBe('Default port again')
+    expect(await ui.find({ type: 'Button', text: /^First$/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Button', text: /^Default port$/ })).toBeUndefined()
+  })
+
+  test('a different query or fragment is a different page', async ($, on) => {
+    // MUTATION: dropping search and hash from the identity of a page → two of these three collapse into one, red.
+    world(on)
+    await start($)
+    await offer($, [{ url: 'http://localhost:5173/x?tab=1', label: 'One' }, { url: 'http://localhost:5173/x?tab=2', label: 'Two' }, { url: 'http://localhost:5173/x?tab=2#top', label: 'Three' }])
+    const ui = await band($)
+    for (const label of ['One', 'Two', 'Three']) expect(await ui.find({ type: 'Button', text: label })).toBeDefined()
+  })
+})
+
 describe('which app opens a file', () => {
   const press = async ($: any, path: string) => {
     await start($)
@@ -469,6 +534,19 @@ describe('pure parts', () => {
     const kept = addOffered([], many)
     expect(kept.length).toBe(MAX_FILES)
     expect(kept[kept.length - 1]).toEqual(item(`/r/f${MAX_FILES + 2}.md`, `F${MAX_FILES + 2}`))
+  })
+
+  test('addOffered: pages count toward MAX_FILES, the newest MAX_PAGES pages stay, files are never dropped for a page', () => {
+    const files = Array.from({ length: MAX_FILES - MAX_PAGES }, (_, i) => item(`/r/f${i}.md`, `F${i}`))
+    const pages = [1, 2, 3].map(n => page(n))
+    const full = addOffered(files, pages)
+    expect(full).toEqual([...files, ...pages])
+    // A fourth page: the oldest page goes, every file stays.
+    expect(addOffered(full, [page(4)])).toEqual([...files, page(2), page(3), page(4)])
+    // A file past the cap: the oldest entry goes, a page counts like a file.
+    expect(addOffered(full, [item('/r/new.md', 'New')])).toEqual([...files.slice(1), ...pages, item('/r/new.md', 'New')])
+    // Offering a page already in the row moves it to the end with its new label and does not push another out.
+    expect(addOffered(pages, [page(1, 'Again')])).toEqual([page(2), page(3), page(1, 'Again')])
   })
 
   test('two files with the same label are numbered; distinct labels stay as given', () => {

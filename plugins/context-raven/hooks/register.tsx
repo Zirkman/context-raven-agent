@@ -16,6 +16,8 @@ export const MAX_ROW_TEXT = 30
 const RAVEN_APP = 'Context Raven'
 /** At most this many files stay in the row; an older offer gives way to a newer one. */
 export const MAX_FILES = 12
+/** Of those, at most this many are pages; a newer page pushes the oldest page out, never a file. */
+export const MAX_PAGES = 3
 
 /** Maximum characters of a label in the row; a longer one is cut with an ellipsis. */
 export const MAX_LABEL = 40
@@ -28,7 +30,7 @@ const spoken = atom({ plugin: 'context-raven', key: 'spoken' } as const, {} as R
 const OFFER_DESCRIPTION = [
   'Offers files and local web pages the user should look at in a row above the prompt; one click opens a file in Context Raven (the formats it shows) or its default app, and a page in the default browser.',
   'Use it right after you create or change a file the user needs to see to decide or review: a mock, a report, a draft, a file he asked you to make. Do not open such a file yourself, and do not offer source code you only edited along the way.',
-  'When you have started a local development server, or want to show a page it serves, offer the page instead of opening a browser yourself: give `url` in place of `path`, an http or https address on localhost, 127.0.0.1, [::1], *.localhost or *.test (for example http://localhost:5173/settings). Any other address is refused.',
+  `When you have started a local development server, or want to show a page it serves, offer the page instead of opening a browser yourself: give \`url\` in place of \`path\`, an http or https address on localhost, 127.0.0.1, [::1], *.localhost or *.test (for example http://localhost:5173/settings). Any other address is refused. Offer only the page you want the user to look at now: one call takes at most ${MAX_PAGES} pages, and the row keeps the newest ${MAX_PAGES} pages (a newer one pushes the oldest page out). The row holds at most ${MAX_FILES} entries in all, so offer only what the user needs to see.`,
   'Give each file an absolute path (or each page a url) and a label: what the file is, in 1 to 4 words, never the file name. Give two entries different labels. Write the labels, `heading` and `hide` in the language you use with the user (English: "Mock", "Updated specification", heading "View:", hide "Hide"; Slovak: "Mock", "Upravená špecifikácia", heading "Skontroluj:", hide "Skryť"). Offering a file or page already in the row replaces its label and moves it to the end. Then mention the file by path in your reply as usual.',
 ].join(' ')
 
@@ -133,13 +135,23 @@ export const parseOffer = (raw: unknown): { offered: Offered[] } | { error: stri
     if (at === -1) offered.push(next)
     else offered[at] = next
   }
+  if (offered.filter(one => 'url' in one).length > MAX_PAGES) {
+    return { error: `Nothing was offered: at most ${MAX_PAGES} pages fit in the row. Offer only the page the user should look at now.` }
+  }
 
   return { offered }
 }
 
-/** Adds offered entries at the end (an offered one moves there, with its new label); keeps the newest MAX_FILES. */
-export const addOffered = (list: Offered[], offered: Offered[]) =>
-  [...list.filter(one => !offered.some(other => target(other) === target(one))), ...offered].slice(-MAX_FILES)
+/**
+ * Adds offered entries at the end (an offered one moves there, with its new label; a page is the
+ * same page by its parsed address). Keeps the newest MAX_PAGES pages, then the newest MAX_FILES entries.
+ */
+export const addOffered = (list: Offered[], offered: Offered[]) => {
+  const added = [...list.filter(one => !offered.some(other => target(other) === target(one))), ...offered]
+  let extra = added.filter(one => 'url' in one).length - MAX_PAGES
+
+  return added.filter(one => !('url' in one) || extra-- <= 0).slice(-MAX_FILES)
+}
 
 /** The last segment of a POSIX or Windows path. */
 const baseName = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
