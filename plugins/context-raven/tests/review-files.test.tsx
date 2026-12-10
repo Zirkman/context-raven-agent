@@ -23,7 +23,6 @@ const BAND = {
   surface: 'terminal',
   props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
-const COMPOSE = { model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] }
 
 const MOCK = '/r/docs/review/2026-12-06-mock.html'
 const REPORT = '/r/docs/review/2026-12-06-report.md'
@@ -55,7 +54,7 @@ function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = fa
   const platform = setup.platform ?? 'macos'
   const env: Record<string, string> = { HOME: '/Users/ann', APPDATA: 'C:\\Users\\ann\\AppData\\Roaming', ...setup.env }
   const mirrorAt = env.CONTEXT_RAVEN_MIRROR ?? (platform === 'windows' ? `${env.APPDATA}\\com.contextraven.desktop\\watched-folders.json` : MAC_MIRROR)
-  const registered: { name: string; description: string }[] = []
+  const registered: { name: string; description: string; isDeferred?: boolean }[] = []
   on('tool.register', ($, e) => {
     registered.push(e as never)
     return { value: { name: `mcp__context-raven__${(e as { name: string }).name}` } } as never
@@ -84,7 +83,6 @@ function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = fa
   })
   on('session.info', () => ({ value: { platform } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('prompt.compose', () => ({ sections: [{ id: 'core', text: 'core', scope: 'session' }] }) as never)
   on('tool.offer', () => ({ isOffered: true }) as never)
   return { runs, toasts, present, reads, registered }
 }
@@ -152,13 +150,16 @@ describe('offering', () => {
     expect(await asked({ agentId: 'a1' })).toBe(false)
   })
 
-  test('the guidance joins a session that draws somewhere, not one with no surface', async ($, on) => {
-    world(on)
+  test('the tool is always in the prompt, and its description carries the row-text guidance', async ($, on) => {
+    // The guidance is no longer a system prompt section: an organization's required plugin skips
+    // every user plugin's prompt.compose hook (Claude Code 2.1.341), so it must live here.
+    // MUTATION: drop either sentence from OFFER_DESCRIPTION, or set isDeferred: true → red.
+    const w = world(on)
     await start($)
-    const section = async (surfaces: any[]) =>
-      ((await $.prompt.compose({ ...COMPOSE, surfaces } as any)) as unknown as { sections: { id: string; text: string }[] }).sections.find(one => one.id === 'context-raven:guidance')
-    expect((await section(['terminal']))?.text).toContain(OFFER)
-    expect(await section([])).toBeUndefined()
+    const tool = w.registered.find(one => one.name === 'offer')
+    expect(tool?.isDeferred).toBe(false)
+    expect(tool?.description).toContain("For English, omit heading and hide to use View: and Hide; otherwise give those texts in the user's language.")
+    expect(tool?.description).toContain('Give different heading or hide text in the offer when requested.')
   })
 })
 
@@ -318,14 +319,13 @@ describe('a page from a local development server', () => {
     expect(w.toasts.join(' ')).toContain('Could not open http://localhost:5173/settings')
   })
 
-  test('the tool description and the system prompt tell the agent to offer the dev server it started', async ($, on) => {
-    // MUTATION: drop the dev-server sentence from GUIDANCE → no "dev server" in the section, red.
-    world(on)
+  test('the tool description tells the agent to offer the dev server it started', async ($, on) => {
+    // MUTATION: drop the dev-server sentence from OFFER_DESCRIPTION → no "development server" in it, red.
+    const w = world(on)
     await start($)
-    const composed = (await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] } as any)) as unknown as { sections: { id: string; text: string }[] }
-    const text = composed.sections.find(one => one.id === 'context-raven:guidance')?.text ?? ''
-    expect(text).toMatch(/dev server/)
-    expect(text).toContain('url')
+    const text = w.registered.find(one => one.name === 'offer')?.description ?? ''
+    expect(text).toContain('When you have started a local development server')
+    expect(text).toContain('give `url` in place of `path`')
   })
 })
 
