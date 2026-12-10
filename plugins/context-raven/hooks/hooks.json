@@ -7,7 +7,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then sh \"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\"; fi\nexit 0\n: '\n'@ > $null"
+            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then\n    CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh \"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\"\nfi\nexit 0\n: '\n'@ > $null"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then\n    scripts=\"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts\"\n    case \"${OS-}\" in\n        Windows_NT) powershell.exe -NoProfile -File \"$scripts/status.ps1\" --session-start >/dev/null 2>&1 ;;\n        *) sh \"$scripts/status.sh\" --session-start >/dev/null 2>&1 ;;\n    esac\nfi\nexit 0\n: '\n'@ > $null\nif ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) {\n    try { & \"$env:CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --session-start *> $null } catch { }\n}",
+            "async": true
           }
         ]
       }

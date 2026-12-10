@@ -12,6 +12,90 @@ import tempfile
 SCRIPT_DIR = "plugins/context-raven/skills/context-raven/scripts"
 MUTATIONS = {
     # Mutations change one decision at a time and must reach the named assertion.
+    "seen-skip-session-start": (
+        "status.sh",
+        '        if [ -n "$script_dir" ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi\n'
+        '        if [ "$#" -eq 1 ] && [ "$1" = --session-start ]; then exit 0; fi',
+        '        if [ "$#" -eq 1 ] && [ "$1" = --session-start ]; then exit 0; fi\n'
+        '        if [ -n "$script_dir" ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi',
+        "seen-session-start",
+    ),
+    "seen-skip-status": (
+        "status.sh", 'if [ -n "$script_dir" ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi',
+        'if [ "${1-}" = --session-start ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi', "seen-codex",
+    ),
+    "seen-block-auto-watch": (
+        "auto-watch.sh", '[ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || ', "", "seen-auto-watch-blocking",
+    ),
+    "seen-block-nested-watch": (
+        "watch.sh", '[ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || ', "", "seen-auto-watch-nested-blocking",
+    ),
+    "seen-synchronous-hook": (
+        "plugins/context-raven/hooks/hooks.json", '"async": true', '"async": false', "seen-hook-not-async",
+    ),
+    "seen-skip-hook-guard": (
+        "plugins/context-raven/hooks/hooks.json",
+        r' && [ -z \"$PLUGIN_ROOT\" ]; then\n    scripts=',
+        r'; then\n    scripts=', "seen-guard-only-claude",
+    ),
+    "seen-direct-write": (
+        "status.sh", 'mv -f -- "$tmp" "$file"',
+        'case "$1" in */agents) cat "$tmp" > "$file" ;; *) mv -f -- "$tmp" "$file" ;; esac', "seen-atomic",
+    ),
+    "seen-public-mode": (
+        "status.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "seen-mode",
+    ),
+    "seen-no-codex-client": (
+        "status.sh", "printf '%s\\n' codex", "printf '%s\\n' unknown", "seen-codex",
+    ),
+    "seen-no-antigravity-client": (
+        "status.sh", "printf '%s\\n' antigravity", "printf '%s\\n' unknown", "seen-antigravity",
+    ),
+    "seen-seconds": (
+        "status.sh", "seen=$(date +%s)000", "seen=$(date +%s)", "seen-timestamp",
+    ),
+    "seen-failure-noisy": (
+        "status.sh", 'then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi',
+        'then raven_write_seen "$script_dir" >/dev/null || :; fi', "seen-failed-rename-output",
+    ),
+    "seen-failure-exit": (
+        "status.sh", 'then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi',
+        'then raven_write_seen "$script_dir" >/dev/null 2>&1 || exit 1; fi', "seen-failed-rename-exit",
+    ),
+    "seen-root-toplevel": (
+        "status.sh", "root=$(raven_git_root --main-worktree)", "root=$(git rev-parse --show-toplevel)", "seen-main-worktree",
+    ),
+    "seen-activity-fixed-id": (
+        "status.sh", 'raven_write_seen_file "$data_dir/activity" "$id"',
+        'raven_write_seen_file "$data_dir/activity" fixed', "seen-activity-two-roots",
+    ),
+    "seen-activity-per-client": (
+        "status.sh", 'raven_write_seen_file "$data_dir/activity" "$id"',
+        'raven_write_seen_file "$data_dir/activity" "$id-$client"', "seen-activity-same-root",
+    ),
+    "seen-activity-direct-write": (
+        "status.sh", 'mv -f -- "$tmp" "$file"',
+        'case "$1" in */activity) cat "$tmp" > "$file" ;; *) mv -f -- "$tmp" "$file" ;; esac', "seen-activity-atomic",
+    ),
+    "seen-activity-outside-git": (
+        "status.sh", 'if [ -n "$root" ]; then\n        checksum=', 'if :; then\n        checksum=', "seen-activity-outside-git",
+    ),
+    "seen-hook-startup-only": (
+        "plugins/context-raven/hooks/hooks.json", '      {\n        "hooks": [',
+        '      {\n        "matcher": "startup",\n        "hooks": [', "seen-hook-startup-only",
+    ),
+    "seen-hook-git-bash": (
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
+        "Windows_NT) powershell.exe -File", "seen-hook-git-bash",
+    ),
+    "seen-codex-readme-double": (
+        "auto-watch.sh", 'if CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 "$script_dir/watch.sh"',
+        'if "$script_dir/watch.sh"', "seen-codex-readme-agent-writes",
+    ),
+    "seen-app-missing-extra-config": (
+        "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',
+        "seen-app-missing-config",
+    ),
     "encode-spaces": ("watch.sh", 'if (char ~ /^[A-Za-z0-9._~-]$/)', 'if (byte != 32)', "watch-url"),
     "status-no-separator": ("status.sh", 'prefix = root "/"', "prefix = root", "status-sibling"),
     "status-no-unescape": (
@@ -357,6 +441,57 @@ MOD_MUTATIONS = {
 }
 
 WINDOWS_MUTATIONS = {
+    "windows-seen-skip-session-start": (
+        "status.ps1", "Write-RavenSeen $PSScriptRoot *> $null\nif ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }",
+        "if ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }\nWrite-RavenSeen $PSScriptRoot *> $null",
+        "windows-seen-session-start-exists",
+    ),
+    "windows-seen-skip-status": (
+        "status.ps1", "Write-RavenSeen $PSScriptRoot *> $null",
+        "if ($args -contains '--session-start') { Write-RavenSeen $PSScriptRoot *> $null }",
+        "windows-seen-codex-exists",
+    ),
+    "windows-seen-direct-write": (
+        "status.ps1", "[IO.File]::WriteAllText($tempFile, $json)",
+        "if ($Directory.EndsWith('agents') -and [IO.File]::Exists($file)) { [IO.File]::WriteAllText($file, $json); return }\n"
+        "        [IO.File]::WriteAllText($tempFile, $json)",
+        "windows-seen-atomic",
+    ),
+    "windows-seen-public-mode": (
+        "status.ps1", "Set-Acl -LiteralPath $tempFile -AclObject $acl -ErrorAction Stop", "",
+        "windows-seen-mode",
+    ),
+    "windows-seen-no-codex-client": (
+        "status.ps1", "if ($env:CODEX_THREAD_ID) { return 'codex' }",
+        "if ($env:CODEX_THREAD_ID) { return 'unknown' }", "windows-seen-codex-exists",
+    ),
+    "windows-seen-no-antigravity-client": (
+        "status.ps1", "return 'antigravity'", "return 'unknown'", "windows-seen-antigravity-exists",
+    ),
+    "windows-seen-skip-hook-guard": (
+        "plugins/context-raven/hooks/hooks.json", " -and !$env:PLUGIN_ROOT", "",
+        "windows-seen-hook-guard-only-claude",
+    ),
+    "windows-seen-failure-exit": (
+        "status.ps1", "    } catch { }\n    finally {\n        if ($tempFile)",
+        "    } catch { exit 1 }\n    finally {\n        if ($tempFile)",
+        "windows-seen-failed-rename-exit",
+    ),
+    "windows-seen-root-toplevel": (
+        "status.ps1", "if ($gitDir -cne $commonDir) {", "if ($false) {", "windows-seen-main-worktree-root",
+    ),
+    "windows-seen-activity-fixed-id": (
+        "status.ps1", "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') $id",
+        "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') 'fixed'", "windows-seen-activity-two-roots",
+    ),
+    "windows-seen-activity-per-client": (
+        "status.ps1", "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') $id",
+        "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') \"$id-$client\"", "windows-seen-activity-same-root",
+    ),
+    "windows-seen-hook-git-bash": (
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
+        "Windows_NT) powershell.exe -File", "windows-seen-hook-git-bash",
+    ),
     "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
     "windows-status-ignore-marker": (
         "status.ps1", "if (!$Cached -or !(Set-RavenAppMarker Present)) {", "if ($true) {", "windows-status-uses-marker-mtime",
@@ -532,6 +667,7 @@ WINDOWS_MUTATIONS = {
 def checkout(source, target, catalog):
     for name in (".claude-plugin", "plugins", "tests"):
         shutil.copytree(source / name, target / name)
+    shutil.copyfile(source / "README.md", target / "README.md")
     (target / ".agents/plugins").mkdir(parents=True)
     shutil.copyfile(catalog, target / ".agents/plugins/marketplace.json")
 

@@ -1,10 +1,16 @@
 #!/bin/sh
 
+exec 2>/dev/null
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
+# shellcheck source=status.sh
+. "$script_dir/status.sh"
+# Claude Code's SessionStart stamp runs in its own async command.
+[ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || raven_write_seen "$script_dir" >/dev/null 2>&1 || :
+
 if [ "${1-}" = --help ]; then
     printf '%s\n' 'Usage: auto-watch.sh (SessionStart hook; uses the current directory)'
     exit 0
 fi
-exec 2>/dev/null
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
 asked="$config/asked"
 migrated="$config/auto-watch-migrated"
@@ -22,13 +28,8 @@ legacy_opt_out() {
     [ -f "$asked" ] && [ ! -f "$config/auto-watch" ] && [ ! -f "$migrated" ]
 }
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
-# shellcheck source=status.sh
-. "$script_dir/status.sh"
-if git_dir=$(git rev-parse --git-dir); then
-    common_dir=$(git rev-parse --git-common-dir) || exit 0
-    git_dir=$(raven_dir "$git_dir") || exit 0
-    common_dir=$(raven_dir "$common_dir") || exit 0
+if git_dir=$(git rev-parse --git-dir && printf '.'); then
+    raven_git_dirs "${git_dir%"$raven_nl".}" || exit 0
     [ "$git_dir" = "$common_dir" ] || exit 0
 fi
 if legacy_opt_out; then
@@ -42,7 +43,7 @@ fi
 [ ! -f "$config/no-auto-watch" ] || exit 0
 
 dir=$(raven_dir .) || exit 0
-root=$(git rev-parse --show-toplevel) || exit 0
+root=$(raven_git_root) || exit 0
 [ "$root" = "$dir" ] || exit 0
 raven_watchable_dir "$dir" || exit 0
 # Throwaway repositories (an agent's scratchpad, a test fixture) live under temp folders.
@@ -77,7 +78,8 @@ printf '%s\n' "$dir" >> "$asked" || exit 0
 rmdir "$lock" || exit 0
 trap - 0 1 2 15
 
-if "$script_dir/watch.sh" "$dir" >/dev/null; then
+# This invocation or the separate Claude hook already records the session.
+if CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 "$script_dir/watch.sh" "$dir" >/dev/null; then
     printf '%s\n' 'Sent the project folder to Context Raven.'
 fi
 exit 0

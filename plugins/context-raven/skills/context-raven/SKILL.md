@@ -129,9 +129,8 @@ The open commands hand the file directly to Context Raven.
 
 ## Auto-watch at session start
 
-The Claude Code hook defaults to on with Context Raven 0.1.15 or later on macOS
-and preserves previous opt-outs. It skips linked Git worktrees and temp folders.
-Diagnostic mode includes temp folders and respects the opt-out.
+Auto-watch defaults to on with Context Raven 0.1.15 or later on macOS, preserves opt-outs and logs attempted Git roots in `asked`.
+It skips linked Git worktrees and temp folders. Diagnostic mode includes temp folders. See the README for Codex setup.
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
@@ -142,4 +141,5 @@ touch "$config/auto-watch-diagnostic"  # Include temp folders
 rm -f "$config/auto-watch-diagnostic"  # Skip temp folders
 ```
 
-The hook records attempted Git roots in `asked`. See the README for Codex setup.
+With a plugin manifest present, each Claude Code session start and plugin script invocation updates `agents/<client>.json` beside `watched-folders.json`, even with auto-watch off.
+The records stay local. For Git projects, the plugin also updates `activity/<id>.json` for the canonical main Git root. See the README for the record format.

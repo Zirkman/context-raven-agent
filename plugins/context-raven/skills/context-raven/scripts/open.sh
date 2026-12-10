@@ -1,5 +1,12 @@
 #!/bin/sh
 
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || script_dir=
+if [ -n "$script_dir" ]; then
+    # shellcheck source=status.sh
+    . "$script_dir/status.sh"
+    raven_write_seen "$script_dir" >/dev/null 2>&1 || :
+fi
+
 usage() {
     printf '%s\n' 'Usage: open.sh <file>'
 }
@@ -11,9 +18,7 @@ if [ ! -f "$file" ]; then
     exit 2
 fi
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
-# shellcheck source=status.sh
-. "$script_dir/status.sh"
+[ -n "$script_dir" ] || exit 2
 handoff() {
     case "$(uname -s)" in
         Darwin) open -a "$raven_app" "$file" ;;

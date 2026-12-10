@@ -103,12 +103,27 @@ link. Regular links, including links from websites or other apps, ask by default
 Auto-watch is on by default in Claude Code on macOS with Context Raven 0.1.15
 or later. The hook preserves previous opt-outs and skips linked Git worktrees,
 projects already in the app, and temp folders. Diagnostic mode includes temp
-folders. To turn the hook off, create the `no-auto-watch` marker described in the
+folders. To turn auto-watch off, create the `no-auto-watch` marker described in the
 [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md#auto-watch-at-session-start).
 
-Codex does not run plugin hooks. On macOS, merge this `SessionStart` entry into
+With a plugin manifest present, each Claude Code session start (including resume,
+clear and compact) and each plugin script invocation updates
+`agents/<client>.json` beside `watched-folders.json`, even when auto-watch is off.
+The record contains the client, plugin version, `lastSeen` in Unix milliseconds
+and `projectRoot`. The plugin uses the canonical Git root, or `null` when Git
+has no working tree here. From a linked worktree it uses the parent of the
+shared Git directory if the common repository is non-bare. The plugin also
+updates one `activity/<id>.json` per root with `projectRoot`, `lastSeen` and
+`client`. Both files stay on the computer.
+
+The shell scripts round `lastSeen` down to whole seconds. When two writes race,
+the recorded time can go backwards by milliseconds. A nested agent, such as
+Claude Code started inside a Codex shell, may be recorded as Codex.
+
+This plugin ships without a Codex hook. On macOS, merge this `SessionStart` entry into
 `~/.codex/hooks.json`, replace the example path with the installed script's
-absolute path, then review and trust the hook in Codex with `/hooks`.
+absolute path, then review and trust the hook in Codex with `/hooks`. This hook
+refreshes `agents/codex.json` once at startup, even when auto-watch is off.
 
 ```json
 {

@@ -1,4 +1,5 @@
 . "$PSScriptRoot/status.ps1"
+Write-RavenSeen $PSScriptRoot *> $null
 
 function Stop-RavenInput ([string] $ErrorMessage) {
     [Console]::Error.WriteLine($ErrorMessage)
