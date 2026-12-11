@@ -37,6 +37,8 @@ agy plugin install https://github.com/Zirkman/context-raven-agent/tree/main/plug
 The plugin carries its own Antigravity manifest (`.antigravity-plugin/plugin.json`)
 and hooks (`hooks.json`), so Antigravity installs it as it is, where the
 Antigravity app and CLI both read plugins. Run the same command to update.
+Do not use `agy plugin import claude` for this plugin: it converts the Claude Code hook,
+and the converted hook does not run in Antigravity.
 
 ### Other agents
 
@@ -86,7 +88,7 @@ In Codex, refresh the marketplace and start a new session:
 codex plugin marketplace upgrade context-raven
 ```
 
-For a release, bump `version` in both `plugin.json` files together.
+For a release, bump `version` in all three `plugin.json` files (`.claude-plugin`, `.codex-plugin`, `.antigravity-plugin`) together.
 
 ## Add project folders
 
@@ -133,8 +135,11 @@ macOS; they are not written for Windows. If you added the `auto-watch.sh` hook t
 
 In Antigravity, the plugin declares its own `SessionStart` hook in `hooks.json` at the plugin root.
 Antigravity runs it in the plugin folder and sends the session's working folder as JSON on stdin,
-so the hook reads the project from there. It records `agents/antigravity.json` at each new session
-and runs auto-watch, and prints only `{}`. The hook uses `sh` and is tested on macOS; it is not
+so the hook reads the project from there. It first records `agents/antigravity.json` without a project,
+then records it again with the project and runs auto-watch, and prints only `{}`. A session whose JSON
+is longer than 64 KB (for example a very long first message) keeps the first record and loses the
+project for that session, because the hook reads at most 64 KB. If Antigravity never closes stdin,
+the hook ends only at its 10-second timeout; the first record is already written. The hook uses `sh` and is tested on macOS; it is not
 written for Windows, where Antigravity runs hooks with `cmd.exe`. I found no approval step for
 plugin hooks in Antigravity 1.5.25, but did not run a signed-in session to confirm it. `agy plugin validate`
 warns that `hooks/hooks.json` is never loaded: that file is the Claude Code hook, and Antigravity reads only the root file.

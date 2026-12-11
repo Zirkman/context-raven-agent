@@ -457,7 +457,7 @@ raven_write_seen() (
     plugin="$1/../../.."
     case "$client" in
         codex) manifest=.codex-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;
-        antigravity) manifest=plugin.json; fallback=.claude-plugin/plugin.json ;;
+        antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;
         *) manifest=.claude-plugin/plugin.json; fallback=.codex-plugin/plugin.json ;;
     esac
     [ -f "$plugin/$manifest" ] || manifest=$fallback

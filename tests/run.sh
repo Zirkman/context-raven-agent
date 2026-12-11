@@ -418,6 +418,15 @@ Use an existing directory with a single-line path.' "$output"
     printf '%s\n' '{"name":"context-raven","version":"18.29.37"}' > "$agy/plugin.json"
     "$agy/skills/context-raven/scripts/status.sh" --help >/dev/null
     check_seen seen-antigravity "$agents/antigravity.json" antigravity "$agy/plugin.json" "$project" "$before"
+    # A native install has a manifest of its own. It wins over a converted root plugin.json and over the Claude one.
+    agy_native="$work/.gemini/antigravity-ide/plugins/context-raven"
+    mkdir -p "$agy_native/skills/context-raven" "$agy_native/.antigravity-plugin" "$agy_native/.claude-plugin"
+    cp -R "$scripts" "$agy_native/skills/context-raven/"
+    printf '%s\n' '{"name":"context-raven","version":"18.29.38"}' > "$agy_native/.antigravity-plugin/plugin.json"
+    printf '%s\n' '{"name":"context-raven","version":"1.2.3"}' > "$agy_native/.claude-plugin/plugin.json"
+    printf '%s\n' '{"name":"context-raven","version":"4.5.6"}' > "$agy_native/plugin.json"
+    "$agy_native/skills/context-raven/scripts/status.sh" --help >/dev/null
+    check_seen seen-antigravity-native-manifest "$agents/antigravity.json" antigravity "$agy_native/.antigravity-plugin/plugin.json" "$project" "$before"
 
     for script in "$scripts"/*.sh; do
         # Preferences have their own check that the config contains only the mirror and preference file.
@@ -941,7 +950,6 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     export XDG_CONFIG_HOME="$work/agy-hook-config"
     export RAVEN_TEST_SEEN_MOVE_LOG="$work/agy-hook-moves"
     unset CODEX_THREAD_ID CLAUDE_PLUGIN_ROOT CLAUDECODE
-    export PLUGIN_ROOT="$repo/plugins/context-raven"
     agy_project="$work/Účty \"agy\" $(printf 'folder\\')"
     mkdir "$agy_project" "$work/agy-other"
     git init -q "$agy_project"
@@ -971,7 +979,8 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     check_request antigravity-hook-request "$agy_project"
     equal antigravity-hook-handoff-once 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
     check_seen antigravity-hook-stamp "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
-    equal antigravity-hook-agent-writes 1 "$(grep -Fxc "$agy_data/agents/antigravity.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    # The record is written once before the JSON is read (no project) and once with the project.
+    equal antigravity-hook-agent-writes 2 "$(grep -Fxc "$agy_data/agents/antigravity.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
     equal antigravity-hook-only-its-client 'antigravity.json' "$(ls -A "$agy_data/agents")"
     set -- "$agy_data/activity/"*.json
     equal antigravity-hook-activity-count 1 "$#"
@@ -983,6 +992,70 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(workspacePaths=["relative", 7, sys.argv[1]])))' "$work/agy-other")")
     agy_run "$payload" >/dev/null
     check_seen antigravity-hook-workspace-fallback "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$work/agy-other" "$before"
+
+    # The first of several workspaces is the project.
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(workspacePaths=sys.argv[1:])))' "$work/agy-other" "$agy_project" "$work/agy-opt-out-unused")")
+    agy_run "$payload" >/dev/null
+    check_seen antigravity-hook-workspace-first "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$work/agy-other" "$before"
+
+    # A symlink followed by ".." names the folder that holds the link's target, not the folder that holds the link.
+    mkdir -p "$work/agy-physical/sub" "$work/agy-logical"
+    git init -q "$work/agy-physical"
+    git init -q "$work/agy-logical"
+    ln -s "$work/agy-physical/sub" "$work/agy-logical/link"
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(cwd=sys.argv[1] + "/link/..")))' "$work/agy-logical")")
+    agy_run "$payload" >/dev/null
+    check_seen antigravity-hook-symlink-dotdot "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$work/agy-physical" "$before"
+
+    # Git variables of the caller must not choose the repository: with no usable folder nothing is recorded,
+    # with a folder the folder's own repository is.
+    git_env() { env GIT_DIR="$work/agy-other/.git" GIT_WORK_TREE="$work/agy-other" sh -c "$agy_command"; }
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    rm -f "$OPENER_LOG"
+    before=$(milliseconds)
+    equal antigravity-hook-git-env-output '{}' "$(printf '%s' '{"cwd":"/nonexistent-folder-for-test"}' | git_env)"
+    check_seen antigravity-hook-git-env-no-project "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" '' "$before"
+    [ ! -e "$agy_data/activity" ] || fail 'antigravity-hook-git-env-no-project-activity'
+    [ ! -e "$OPENER_LOG" ] || fail 'antigravity-hook-git-env-no-project-handoff'
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(cwd=sys.argv[1])))' "$agy_project")")
+    printf '%s' "$payload" | git_env >/dev/null
+    check_seen antigravity-hook-git-env-project "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
+
+    # The JSON may arrive late or never. The record must not wait for it, and the hook must end when the pipe closes.
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    mkfifo "$work/agy-pipe"
+    exec 7<>"$work/agy-pipe"
+    # The hook must not inherit the write end, or closing it here would not end the input.
+    sh -c "$agy_command" 7>&- <"$work/agy-pipe" >"$work/agy-pipe-output" 2>&1 &
+    agy_pid=$!
+    waited=0
+    while [ ! -s "$agy_data/agents/antigravity.json" ] && [ "$waited" -lt 25 ]; do sleep 0.2; waited=$((waited + 1)); done
+    [ -s "$agy_data/agents/antigravity.json" ] || fail 'antigravity-hook-open-pipe-record: no record within 5 seconds'
+    kill -0 "$agy_pid" 2>/dev/null || fail 'antigravity-hook-open-pipe-running: the hook ended before the pipe closed'
+    check_seen antigravity-hook-open-pipe "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" '' "$before"
+    exec 7>&-
+    wait "$agy_pid"
+    equal antigravity-hook-open-pipe-output '{}' "$(cat "$work/agy-pipe-output")"
+    check_seen antigravity-hook-open-pipe-closed "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" '' "$before"
+
+    # The hook reads at most 64 KB: the parser needs minutes for a megabyte, and the host stops the hook after 10 seconds.
+    # A longer message loses the project for that session and keeps the record.
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    rm -f "$OPENER_LOG"
+    before=$(milliseconds)
+    payload=$(python3 -c 'import json,sys; print(json.dumps(dict(cwd=sys.argv[1], lastUserInput="x" * 70000)))' "$agy_project")
+    equal antigravity-hook-oversize-output '{}' "$(agy_run "$payload")"
+    [ $(($(milliseconds) - before)) -lt 8000 ] || fail 'antigravity-hook-oversize-deadline'
+    check_seen antigravity-hook-oversize-stamp "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" '' "$before"
+    [ ! -e "$agy_data/activity" ] || fail 'antigravity-hook-oversize-activity'
+    [ ! -e "$OPENER_LOG" ] || fail 'antigravity-hook-oversize-handoff'
 
     # A payload that names no usable folder still stamps the client, and must not stamp the plugin's own repository.
     # "skills" exists inside the plugin folder, so a relative path would be followed there.

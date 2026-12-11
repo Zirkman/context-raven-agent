@@ -210,7 +210,7 @@ function Write-RavenSeen ([string] $ScriptDirectory) {
         $plugin = Join-Path $ScriptDirectory '../../..'
         $paths = switch ($client) {
             'codex' { '.codex-plugin/plugin.json'; '.claude-plugin/plugin.json' }
-            'antigravity' { 'plugin.json'; '.claude-plugin/plugin.json' }
+            'antigravity' { '.antigravity-plugin/plugin.json'; 'plugin.json' }
             default { '.claude-plugin/plugin.json'; '.codex-plugin/plugin.json' }
         }
         $manifest = Join-Path $plugin $paths[0]

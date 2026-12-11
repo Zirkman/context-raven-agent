@@ -155,10 +155,10 @@ MUTATIONS = {
     "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
     "antigravity-hook-no-input-flag": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input", "auto-watch.sh", "antigravity-hook-request"),
     "antigravity-hook-stays-in-plugin": (
-        "auto-watch.sh", '&& cd -- "$project" || cd /', '&& : || cd /', "antigravity-hook-request",
+        "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& : || exit 0', "antigravity-hook-request",
     ),
     "antigravity-hook-bad-input-stays-in-plugin": (
-        "auto-watch.sh", '&& cd -- "$project" || cd /', '&& cd -- "$project" || :', "antigravity-hook-bad-input-stamp",
+        "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& cd -P -- "$project" || :', "antigravity-hook-git-env-no-project",
     ),
     "antigravity-hook-workspace-first": (
         "status.sh", 'if (hook_cwd == "") hook_cwd = hook_workspace', 'if (hook_workspace != "") hook_cwd = hook_workspace',
@@ -177,7 +177,44 @@ MUTATIONS = {
     ),
     "antigravity-manifest-version": (
         "plugins/context-raven/.antigravity-plugin/plugin.json", f'"version": "{CURRENT_VERSION}"', '"version": "99.99.99"',
-        "antigravity-hook-stamp",
+        "manifest-versions",
+    ),
+    "antigravity-hook-symlink-logical": (
+        "auto-watch.sh", 'cd -P -- "$project"', 'cd -- "$project"', "antigravity-hook-symlink-dotdot",
+    ),
+    "antigravity-hook-git-env": (
+        "auto-watch.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
+    ),
+    "antigravity-hook-no-first-record": (
+        "auto-watch.sh", '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
+    ),
+    "antigravity-hook-record-after-stdin": (
+        "auto-watch.sh",
+        '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n'
+        '    # No usable project: nothing else to do. -P resolves a symlink before a following "..".\n'
+        '    project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
+        '    project=$(head -c 65536 | raven_json hook-input)\n'
+        '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n'
+        '    [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
+        "antigravity-hook-open-pipe-record",
+    ),
+    "antigravity-hook-no-cap": (
+        "auto-watch.sh", "head -c 65536 | raven_json hook-input", "cat | raven_json hook-input", "antigravity-hook-oversize-stamp",
+    ),
+    "antigravity-hook-last-workspace": (
+        "status.sh", 'else if (hook_workspace == "") hook_workspace = s', "else hook_workspace = s", "antigravity-hook-workspace-first",
+    ),
+    "antigravity-version-from-claude": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=.claude-plugin/plugin.json; fallback=plugin.json ;;", "seen-antigravity-native-manifest",
+    ),
+    "antigravity-version-legacy-first": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=plugin.json; fallback=.antigravity-plugin/plugin.json ;;", "seen-antigravity-native-manifest",
+    ),
+    "antigravity-version-legacy-dropped": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;", "seen-antigravity:",
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',
