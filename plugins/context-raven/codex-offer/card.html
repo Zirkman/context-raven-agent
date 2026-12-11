@@ -44,7 +44,7 @@
     finished = true;
     send({id: nextId++, method: "tools/call", params: {name: "dismiss_offer", arguments: {id: offerId}}});
     row.hidden = statusText.hidden = true;
-    window.openai?.setWidgetState?.({dismissed: true});
+    window.openai?.setWidgetState?.({dismissed: true, offerId});
   }
   function saveProgress(opening) {
     const opened = buttons.flatMap((button, index) => button.hidden ? [index] : []);
@@ -56,6 +56,16 @@
   function showStatus(text) {
     statusText.textContent = text;
     statusText.hidden = false;
+  }
+  function expireOffer() {
+    buttons.forEach((button, index) => {
+      if (!button.hidden) {
+        blocked.add(index);
+        button.disabled = true;
+      }
+    });
+    showStatus(expiredText);
+    saveProgress(false);
   }
   function showTimeout() {
     showStatus(timeoutText);
@@ -89,16 +99,17 @@
       send({method: "ui/notifications/initialized", params: {}});
     }
     if (message.method === "ui/notifications/host-context-changed") setTheme(message.params);
-    if (message.method === "ui/notifications/tool-result" && !finished && pending === null) {
+    if (message.method === "ui/notifications/tool-result" && pending === null) {
       const offer = message.params?._meta;
       if (typeof offer?.offerId !== "string" || offerId === offer.offerId) return;
       const labels = offer.labels ?? [offer.label];
       if (!Array.isArray(labels) || !labels.length || !labels.every(label => typeof label === "string")) return;
       const saved = window.openai?.widgetState;
-      if (saved?.dismissed) return;
       const savedOffer = saved?.offerId === offer.offerId ? saved : undefined;
+      if (savedOffer?.dismissed) return;
       const opened = new Set(Array.isArray(savedOffer?.opened) ? savedOffer.opened : []);
       offerId = offer.offerId;
+      finished = false;
       clearRestore();
       blocked.clear();
       if (Array.isArray(savedOffer?.blocked)) savedOffer.blocked.forEach(index => blocked.add(index));
@@ -121,13 +132,11 @@
         // The previous view may have disappeared before the opener replied.
         row.hidden = true;
         restoring = {id: nextId++};
-        if (savedOffer?.opening) {
-          restoring.timer = setTimeout(() => {
-            clearRestore();
-            row.hidden = false;
-            showTimeout();
-          }, timeoutMs);
-        }
+        restoring.timer = setTimeout(() => {
+          clearRestore();
+          row.hidden = false;
+          if (savedOffer?.opening) showTimeout();
+        }, timeoutMs);
         send({id: restoring.id, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
       } else {
         row.hidden = buttons.every(button => button.hidden);
@@ -141,14 +150,7 @@
         return;
       }
       if (state?.expired) {
-        buttons.forEach((button, index) => {
-          if (!button.hidden) {
-            blocked.add(index);
-            button.disabled = true;
-          }
-        });
-        showStatus(expiredText);
-        saveProgress(false);
+        expireOffer();
       }
       if (Array.isArray(state?.opened)) {
         for (const index of state.opened) if (buttons[index]) buttons[index].hidden = true;
@@ -159,12 +161,17 @@
     if (pending && message.id === pending.id) {
       const index = pending.index;
       const {error, result} = message;
-      if (!error && result?.isError && result.structuredContent?.retry === false) blocked.add(index);
+      const failed = !error && result?.isError;
+      const expired = failed && result.structuredContent?.expired;
+      if (failed && !expired && result.structuredContent?.retry === false) blocked.add(index);
       releaseOpen();
       if (error || result?.isError || !result) {
-        const text = !error && result?.content?.find(item => item.type === "text")?.text;
-        showStatus(text || openError);
-        saveProgress(false);
+        if (expired) expireOffer();
+        else {
+          const text = failed && result.content?.find(item => item.type === "text")?.text;
+          showStatus(text || openError);
+          saveProgress(false);
+        }
         if (buttons[index].disabled) focusNext(index);
         else buttons[index].focus();
         return;
