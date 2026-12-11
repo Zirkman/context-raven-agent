@@ -448,21 +448,25 @@ raven_write_seen_file() (
     printf '%s\n' "$3" > "$tmp" && mv -f -- "$tmp" "$file"
 )
 
-raven_write_seen() (
-    mirror=$(raven_mirror_path)
-    [ -n "$mirror" ] || exit 1
-    data_dir=$(dirname -- "$mirror") || exit 1
-    agents="$data_dir/agents"
-    client=$(raven_seen_client "$1")
+raven_plugin_version() (
     plugin="$1/../../.."
-    case "$client" in
+    case "$2" in
         codex) manifest=.codex-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;
         antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;
         *) manifest=.claude-plugin/plugin.json; fallback=.codex-plugin/plugin.json ;;
     esac
     [ -f "$plugin/$manifest" ] || manifest=$fallback
     [ -f "$plugin/$manifest" ] || exit 1
-    version=$(raven_json plugin-manifest < "$plugin/$manifest") || exit 1
+    raven_json plugin-manifest < "$plugin/$manifest"
+)
+
+raven_write_seen() (
+    mirror=$(raven_mirror_path)
+    [ -n "$mirror" ] || exit 1
+    data_dir=$(dirname -- "$mirror") || exit 1
+    agents="$data_dir/agents"
+    client=$(raven_seen_client "$1")
+    version=$(raven_plugin_version "$1" "$client") || exit 1
 
     # "--no-project" names no project without asking Git, which a hook may not wait for.
     if [ "${2-}" = --no-project ]; then root=; else root=$(raven_git_root --main-worktree) || root=; fi

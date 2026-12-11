@@ -59,6 +59,10 @@ if (!$email) { Stop-RavenInput 'Supply your reply-to email address.' }
 $version = Get-RavenVersion
 try { $platform = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Caption }
 catch { $platform = [Environment]::OSVersion.VersionString }
+$client = Get-RavenSeenClient $PSScriptRoot
+$pluginVersion = Get-RavenPluginVersion $PSScriptRoot $client
+if (!$pluginVersion) { $pluginVersion = 'unknown' }
+$plugin = "$pluginVersion $([char]0x00B7) $client"
 
 if (!$confirmed) {
     'Message:'
@@ -66,6 +70,7 @@ if (!$confirmed) {
     "Email: $email"
     "Version: $version"
     "Platform: $platform"
+    "Plugin: $plugin"
     if ($images.Count) { 'Images:'; $images.ToArray() } else { 'Images: none' }
     exit 3
 }
@@ -73,7 +78,8 @@ if (!$confirmed) {
 $curlArgs = @('-q', '--silent', '--show-error', '--connect-timeout', '10', '--max-time', '60', '--retry', '0',
     '--noproxy', 'localhost,127.0.0.1,::1', '--write-out', '\n%{http_code}',
     '--form-string', "message=$message", '--form-string', "email=$email",
-    '--form-string', "version=$version", '--form-string', "platform=$platform") +
+    '--form-string', "version=$version", '--form-string', "platform=$platform",
+    '--form-string', "plugin=$plugin") +
     $imageArgs.ToArray() + @('--url', $endpoint)
 $process = [Diagnostics.Process]::new()
 try {

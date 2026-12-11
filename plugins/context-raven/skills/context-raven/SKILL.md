@@ -120,8 +120,7 @@ The open commands hand the file directly to Context Raven.
 2. Add one `--image <file>` per image the user named. Use PNG, JPEG, WebP or
    GIF. The limit is 10 images and 10 MB in total.
 3. Run the command above to preview. Exit 3 means the preview is ready. Show
-   the full message, email, app version, OS, and the named attachments to the
-   user. Ask for an explicit yes to that payload.
+   the complete preview to the user. Ask for an explicit yes to that payload.
 4. After the user's yes, repeat the same command once with `--yes`. If the
    payload changes before sending, show the revised draft and ask again.
 5. Report the HTTP result and server message. For 429 or 503, tell the user to

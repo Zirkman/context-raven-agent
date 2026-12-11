@@ -1106,15 +1106,19 @@ message='@/etc/hosts'
 email='tester@example.invalid'
 request_count() { awk -v request="$1" 'index($0, "\"" request "\"") { n++ } END { print n + 0 }' "$work/requests"; }
 
+claude_manifest="$repo/plugins/context-raven/.claude-plugin/plugin.json"
+claude_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$claude_manifest")
+claude_plugin="$claude_version · claude-code"
 code=0
-summary=$("$scripts/feedback.sh" --endpoint "$server_url/no-consent/200" --message "$message" \
-    --email "$email" --image "$image") || code=$?
+summary=$(CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$scripts/feedback.sh" \
+    --endpoint "$server_url/no-consent/200" --message "$message" --email "$email" --image "$image") || code=$?
 equal feedback-before-consent-requests 0 "$(request_count /no-consent/200)"
 equal feedback-consent-exit 3 "$code"
 contains feedback-preview-message "$message" "$summary"
 contains feedback-preview-email "Email: $email" "$summary"
 contains feedback-preview-version 'Version: 12.34.56' "$summary"
 contains feedback-preview-platform 'Platform: Darwin 2834-fixture' "$summary"
+printf '%s\n' "$summary" | grep -Fx "Plugin: $claude_plugin" >/dev/null || fail 'feedback-preview-plugin'
 contains feedback-preview-image "$image (image/png)" "$summary"
 code=0
 "$scripts/feedback.sh" --yes --endpoint "$server_url/invalid-input/200" --message "$message" --email "$email" \
@@ -1147,13 +1151,36 @@ equal feedback-image-count 2 "$code"
 equal feedback-image-count-requests 0 "$(request_count /too-many/200)"
 
 code=0
-response=$("$scripts/feedback.sh" --yes --endpoint "$server_url/submit/200" \
+response=$(CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$scripts/feedback.sh" --yes --endpoint "$server_url/submit/200" \
     --message "$message" --email "$email" --image "$image") || code=$?
 equal feedback-success-exit 0 "$code"
 contains feedback-success 'HTTP 200' "$response"
 contains feedback-success-message 'Feedback sent.' "$response"
 equal feedback-success-count 1 "$(request_count /submit/200)"
-python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' /submit/200
+python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
+    /submit/200 "$claude_plugin"
+
+feedback_plugin="$work/feedback-plugin"
+feedback_scripts="$feedback_plugin/skills/context-raven/scripts"
+mkdir -p "$feedback_scripts" "$feedback_plugin/.claude-plugin" "$feedback_plugin/.codex-plugin"
+cp "$scripts/feedback.sh" "$scripts/status.sh" "$feedback_scripts/"
+cp "$claude_manifest" "$feedback_plugin/.claude-plugin/plugin.json"
+codex_version=97.65.43
+[ "$codex_version" != "$claude_version" ] || fail 'feedback-fixture versions must differ'
+printf '{"name":"context-raven","version":"%s"}\n' "$codex_version" > "$feedback_plugin/.codex-plugin/plugin.json"
+CONTEXT_RAVEN_SEEN_CLIENT=codex "$feedback_scripts/feedback.sh" --yes --endpoint "$server_url/submit-codex/200" \
+    --message "$message" --email "$email" --image "$image" >/dev/null || fail 'feedback-codex-send'
+python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
+    /submit-codex/200 "$codex_version · codex"
+
+no_manifest_scripts="$work/feedback-without-manifests/skills/context-raven/scripts"
+mkdir -p "$no_manifest_scripts"
+cp "$scripts/feedback.sh" "$scripts/status.sh" "$no_manifest_scripts/"
+CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$no_manifest_scripts/feedback.sh" --yes \
+    --endpoint "$server_url/submit-no-manifest/200" --message "$message" --email "$email" --image "$image" >/dev/null ||
+    fail 'feedback-no-manifest-send'
+python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
+    /submit-no-manifest/200 'unknown · claude-code'
 
 for http in 429 503 400 200-invalid; do
     code=0

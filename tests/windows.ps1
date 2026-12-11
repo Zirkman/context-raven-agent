@@ -880,14 +880,33 @@ try {
     $message = '@' + $file
     $image = Join-Path $work 'image ,; name.png'
     [IO.File]::WriteAllBytes($image, [byte[]] (137, 80, 78, 71, 13, 10, 26, 10))
-    $preview = Invoke-Feedback --message $message --email $email --image $image --endpoint "$Endpoint/windows-preview/200"
-    Assert-Equal feedback-preview-exit 3 $LASTEXITCODE
-    if ($preview -cnotcontains $message -or $preview -cnotcontains 'Version: not installed') {
-        throw 'FAIL Windows feedback preview literal message and version'
+    $claudeManifest = Join-Path $scripts '../../../.claude-plugin/plugin.json'
+    $claudeVersion = ([IO.File]::ReadAllText($claudeManifest) | ConvertFrom-Json).version
+    $expectedPlugin = "$claudeVersion $([char]0x00B7) claude-code"
+    $previousClaudeCode = $env:CLAUDECODE
+    $previousClaudeRoot = $env:CLAUDE_PLUGIN_ROOT
+    $previousPluginRoot = $env:PLUGIN_ROOT
+    $previousCodexThread = $env:CODEX_THREAD_ID
+    try {
+        $env:CLAUDECODE = '1'
+        $env:CLAUDE_PLUGIN_ROOT = $null
+        $env:PLUGIN_ROOT = $null
+        $env:CODEX_THREAD_ID = $null
+        $preview = Invoke-Feedback --message $message --email $email --image $image --endpoint "$Endpoint/windows-preview/200"
+        Assert-Equal feedback-preview-exit 3 $LASTEXITCODE
+        if ($preview -cnotcontains $message -or $preview -cnotcontains 'Version: not installed') {
+            throw 'FAIL Windows feedback preview literal message and version'
+        }
+        Assert-Equal feedback-preview-plugin $true ($preview -ccontains "Plugin: $expectedPlugin")
+        $response = Invoke-Feedback --yes --message $message --email $email --image $image --endpoint "$Endpoint/windows-send/200"
+        Assert-Equal feedback-send 0 $LASTEXITCODE
+        Assert-Equal feedback-http 'HTTP 200' $response[0]
+    } finally {
+        $env:CLAUDECODE = $previousClaudeCode
+        $env:CLAUDE_PLUGIN_ROOT = $previousClaudeRoot
+        $env:PLUGIN_ROOT = $previousPluginRoot
+        $env:CODEX_THREAD_ID = $previousCodexThread
     }
-    $response = Invoke-Feedback --yes --message $message --email $email --image $image --endpoint "$Endpoint/windows-send/200"
-    Assert-Equal feedback-send 0 $LASTEXITCODE
-    Assert-Equal feedback-http 'HTTP 200' $response[0]
     $response = Invoke-Feedback --yes --message $message --email $email --endpoint "$Endpoint/windows-rate/429"
     Assert-Equal feedback-rate-exit 1 $LASTEXITCODE
     if ($response -cnotcontains 'Please try again later.') { throw 'FAIL Windows feedback rate message' }
@@ -898,7 +917,8 @@ try {
     $send = @($requests | Where-Object path -eq '/windows-send/200')
     Assert-Equal feedback-send-count 1 $send.Count
     $platform = (Get-CimInstance Win32_OperatingSystem).Caption
-    & $python (Join-Path $PSScriptRoot 'fixtures/check_feedback.py') $RequestLog $platform $image $message 'not installed' '/windows-send/200'
+    & $python (Join-Path $PSScriptRoot 'fixtures/check_feedback.py') $RequestLog $platform $image $message `
+        'not installed' '/windows-send/200' $expectedPlugin
     Assert-Equal feedback-fields 0 $LASTEXITCODE
     'PASS PowerShell filesystem, link dispatch, and loopback request checks'
 } finally {
