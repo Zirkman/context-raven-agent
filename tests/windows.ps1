@@ -32,6 +32,19 @@ function Assert-Equal ($Label, $Expected, $Actual) {
     if ($Actual -cne $Expected) { throw "FAIL ${Label}: expected <$Expected>, got <$Actual>" }
 }
 
+function Assert-OpenPreferencesUpdateRefused ($Label, $Command, $Preferences, $Messages, $ExpectedMessage) {
+    $prior = [Convert]::ToBase64String([IO.File]::ReadAllBytes($Preferences))
+    $directory = [IO.Path]::GetDirectoryName($Preferences)
+    $entries = [IO.Directory]::GetFileSystemEntries($directory).Count
+    [void] $Messages.GetStringBuilder().Clear()
+    $result = & $Command html off
+    Assert-Equal "$Label-exit" 1 $LASTEXITCODE
+    Assert-Equal "$Label-no-output" $null $result
+    Assert-Equal "$Label-message" ($ExpectedMessage + [Environment]::NewLine) ($Messages.ToString())
+    Assert-Equal "$Label-keeps-bytes" $prior ([Convert]::ToBase64String([IO.File]::ReadAllBytes($Preferences)))
+    Assert-Equal "$Label-no-stage" $entries ([IO.Directory]::GetFileSystemEntries($directory).Count)
+}
+
 function Test-OpenPreferences ($Work) {
     $previous = $env:CONTEXT_RAVEN_MIRROR
     $directory = Join-Path $Work 'preferences config'
@@ -58,16 +71,24 @@ function Test-OpenPreferences ($Work) {
         Assert-Equal windows-preferences-legacy-exit 1 $LASTEXITCODE
         Assert-Equal windows-preferences-legacy-message $true ($messages.ToString().Contains('Update or start Context Raven'))
         Assert-Equal windows-preferences-legacy-no-write $before ([IO.Directory]::GetFileSystemEntries($directory).Count)
+        [IO.File]::WriteAllText($mirror, '{"version":1,"opens":["md"],"kinds":{}}')
+        [void] $messages.GetStringBuilder().Clear()
+        & $command html off
+        Assert-Equal windows-preferences-empty-kinds-exit 1 $LASTEXITCODE
+        Assert-Equal windows-preferences-empty-kinds-message ('Update or start Context Raven to make the file-opening settings available.' + [Environment]::NewLine) ($messages.ToString())
+        Assert-Equal windows-preferences-empty-kinds-no-write $before ([IO.Directory]::GetFileSystemEntries($directory).Count)
         $fixture = [IO.File]::ReadAllText((Join-Path $scripts '../../../tests/open-mirror.ts')).Split([char] 96)[1]
         [IO.File]::WriteAllText($mirror, $fixture)
         Assert-Equal windows-preferences-missing $allOn ((& $command) -join ',')
         Assert-Equal windows-preferences-list-no-write $false ([IO.File]::Exists($preferences))
         [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images"],}')
         Assert-Equal windows-preferences-malformed $allOn ((& $command) -join ',')
-        [IO.File]::WriteAllText($preferences, '{"version":2,"off":["images"]}')
+        [IO.File]::WriteAllText($preferences, '{"version":2,"off":["images","future"],"extra":1}')
         Assert-Equal windows-preferences-version $allOn ((& $command) -join ',')
-        [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images",42]}')
+        Assert-OpenPreferencesUpdateRefused 'windows-preferences-version-update' $command $preferences $messages 'Update the Context Raven plugin to change file-opening settings.'
+        [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images","future",42]}')
         Assert-Equal windows-preferences-malformed-off $allOn ((& $command) -join ',')
+        Assert-OpenPreferencesUpdateRefused 'windows-preferences-unreadable-update' $command $preferences $messages "Could not read file-opening settings. Remove $preferences to reset them."
         $seed = '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}'
         [IO.File]::WriteAllText($preferences, $seed)
         foreach ($kind in @('fonts', '../images', "images`nfonts")) {
@@ -89,12 +110,12 @@ function Test-OpenPreferences ($Work) {
         $saved = [IO.File]::ReadAllText($preferences) | ConvertFrom-Json
         Assert-Equal windows-preferences-no-duplicate 1 @($saved.off | Where-Object { [string]::Equals($_, 'images', [StringComparison]::Ordinal) }).Count
         $before = [IO.File]::ReadAllText($preferences)
-        $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-        $reader = [IO.StreamReader]::new([IO.File]::Open($preferences, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing))
+        $oldLink = Join-Path $directory 'original-preferences.json'
+        [void] (New-Item -ItemType HardLink -Path $oldLink -Value $preferences)
         try {
             Assert-Equal windows-preferences-atomic-update-result $allOn ((& $command images on) -join ',')
-            Assert-Equal windows-preferences-atomic-old-handle $before ($reader.ReadToEnd())
-        } finally { $reader.Dispose() }
+            Assert-Equal windows-preferences-atomic-old-link $before ([IO.File]::ReadAllText($oldLink))
+        } finally { [IO.File]::Delete($oldLink) }
         Assert-Equal windows-preferences-atomic-new-path $allOn ((& $command) -join ',')
         & $command images off | Out-Null
         $before = [IO.File]::ReadAllText($preferences)

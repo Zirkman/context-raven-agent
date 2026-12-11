@@ -217,7 +217,7 @@ export const parseMirror = (text: string): Mirror | undefined => {
   }
   if (typeof mirror.kinds === 'object' && mirror.kinds !== null && !Array.isArray(mirror.kinds)) {
     const kinds = Object.entries(mirror.kinds)
-    if (kinds.every(([, extensions]) => Array.isArray(extensions) && extensions.every(ext => typeof ext === 'string'))) {
+    if (kinds.length > 0 && kinds.every(([, extensions]) => Array.isArray(extensions) && extensions.every(ext => typeof ext === 'string'))) {
       parsed.kinds = Object.fromEntries(kinds.map(([id, extensions]) => [id, extensions.map((ext: string) => ext.toLowerCase())]))
     }
   }

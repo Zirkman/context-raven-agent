@@ -182,7 +182,8 @@ raven_json() {
                 child = ""
                 if (scope == "mirror" && (key == "version" || key == "folders")) child = key
                 if (scope == "open-kinds" && (key == "version" || key == "kinds")) child = key
-                if (scope == "open-preferences" && (key == "version" || key == "off")) child = key
+                if (scope == "open-preferences" && key == "version") child = "preference-version"
+                if (scope == "open-preferences" && key == "off") child = key
                 if (scope == "kinds") {
                     if (key == "" || string_has_nul || key ~ /[[:cntrl:]]/ || kind_ids["k:" key]++) return 0
                     kinds = kinds key "\n"
@@ -239,10 +240,22 @@ raven_json() {
                 return take("{") && object_value(scope, depth)
             if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences")
                 return take("{") && object_value(scope, depth)
-            if (scope == "kind-extensions" || scope == "off") {
-                if (!take("[") || !array_value(scope, depth)) return 0
-                if (scope == "off") has_off = 1
+            if (scope == "preference-version") {
+                start = pos
+                if (!value("", depth)) return 0
+                has_preference_version = 1
+                has_version = pos == start + 1 && c == "1"
                 return 1
+            }
+            if (scope == "kind-extensions") return take("[") && array_value(scope, depth)
+            if (scope == "off") {
+                if (!take("[")) return value("", depth)
+                has_off = 1
+                return array_value(scope, depth)
+            }
+            if (scope == "off-id" && c != "\"") {
+                bad_off = 1
+                return value("", depth)
             }
             if (scope == "kind-extension" || scope == "off-id") {
                 start = pos
@@ -351,7 +364,9 @@ raven_json() {
                 if (!has_version || kinds == "") exit 1
                 printf "%s", kinds
             } else if (mode == "open-preferences") {
-                if (!has_version || !has_off) exit 1
+                # Readers share the writer schema; parser quirks outside it can differ.
+                if (has_preference_version && !has_version) exit 3
+                if (!has_version || !has_off || bad_off) exit 1
                 print_open_preferences()
             } else if (mode == "inactive-removed") {
                 printf "%s", roots

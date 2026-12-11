@@ -429,7 +429,20 @@ REGISTER = "plugins/context-raven/hooks/register.tsx"
 OPENS_RULE = "  return extension !== undefined && (mirror?.opens?.includes(extension) ?? false)"
 ROUTE_OFF = "  const off = mirror?.kinds && location ? await readOff($, location, platform) : []"
 ROUTE_RETURN = "  return opensInRaven(real, mirror, off)"
+ROUTE_LEGACY = "  if (isMarkdown(real) || (platform !== 'macos' && platform !== 'windows')) return opensInRaven(real, undefined)"
 MOD_MUTATIONS = {
+    "view-linux-documents-to-default": (
+        REGISTER, ROUTE_LEGACY, "  if (platform === 'linux') return false\n" + ROUTE_LEGACY,
+        "Linux clicks hand Markdown and HTML to open.sh",
+    ),
+    "view-linux-html-to-default": (
+        REGISTER, ROUTE_LEGACY, "  if (platform === 'linux') return isMarkdown(real)\n" + ROUTE_LEGACY,
+        "Linux clicks hand Markdown and HTML to open.sh",
+    ),
+    "view-empty-kinds-as-modern": (
+        REGISTER, "if (kinds.length > 0 && kinds.every", "if (kinds.every",
+        "an empty kinds map keeps legacy HTML routing",
+    ),
     "view-listed-inside": (REGISTER, OPENS_RULE, "  return false", "an extension the app opens, inside a watched folder"),
     "view-require-folder": (
         REGISTER, OPENS_RULE,
@@ -526,7 +539,51 @@ MOD_MUTATIONS = {
 }
 
 PREFERENCES = "open-preferences.sh"
+PREFS_MIRROR_READ = 'kinds=$(raven_json open-kinds 2>/dev/null < "$mirror")'
+PREFS_READ = 'raven_json open-preferences "${1-}" 2>/dev/null < "$preferences" && return 0'
+PREFS_FALLBACK_UPDATE = r"""json=$(printf '%s\n' '{"version":1,"off":[]}' |
+            RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=$2 raven_json open-preferences "$1")"""
+PREFS_RENAME = '        mv -f -- "$tmp" "$preferences"'
+PREFS_VERSION_ERROR = r"""3) printf '%s\n' 'Update the Context Raven plugin to change file-opening settings.' >&2; exit 1 ;;"""
+PREFS_READ_ERROR = r"""*) printf 'Could not read file-opening settings. Remove %s to reset them.\n' "$preferences" >&2; exit 1 ;;"""
+PREFS_CLEAR = r"""printf '%s\n' '{"version":1,"off":[]}' > "$preferences"; """
 MUTATIONS.update({
+    "preferences-accept-empty-kinds": (
+        PREFERENCES, PREFS_MIRROR_READ,
+        """kinds=$(sed 's/"kinds":{}/"kinds":{"html":["html"]}/' "$mirror" | raven_json open-kinds 2>/dev/null)""",
+        "preferences-empty-kinds-exit",
+    ),
+    "preferences-overwrite-other-version": (
+        PREFERENCES, PREFS_VERSION_ERROR, "3) " + PREFS_FALLBACK_UPDATE + " ;;",
+        "preferences-version-update-exit",
+    ),
+    "preferences-overwrite-unreadable": (
+        PREFERENCES, PREFS_READ_ERROR, "*) " + PREFS_FALLBACK_UPDATE + " ;;",
+        "preferences-unreadable-update-exit",
+    ),
+    "preferences-clear-other-version-on-error": (
+        PREFERENCES, PREFS_VERSION_ERROR, PREFS_VERSION_ERROR.replace("exit 1", PREFS_CLEAR + "exit 1"),
+        "preferences-version-update-keeps-bytes",
+    ),
+    "preferences-clear-unreadable-on-error": (
+        PREFERENCES, PREFS_READ_ERROR, PREFS_READ_ERROR.replace("exit 1", PREFS_CLEAR + "exit 1"),
+        "preferences-unreadable-update-keeps-bytes",
+    ),
+    "preferences-drop-directory-guard": (
+        PREFERENCES, '        [ ! -d "$preferences" ] || exit 1', '        :', "preferences-directory-exit",
+    ),
+    "preferences-read-existing-directory-as-missing": (
+        PREFERENCES, 'elif [ -e "$preferences" ] || [ -L "$preferences" ]; then\n        read_status=1',
+        'elif [ -e "$preferences" ] || [ -L "$preferences" ]; then\n        read_status=0',
+        "preferences-existing-directory-message",
+    ),
+    "preferences-leak-save-stderr": (
+        PREFERENCES, '    ) 2>/dev/null; then', '    ); then', "preferences-readonly-message",
+    ),
+    "preferences-skip-first-save": (
+        PREFERENCES, PREFS_RENAME, '        [ ! -e "$preferences" ] || mv -f -- "$tmp" "$preferences"',
+        "preferences-first-update",
+    ),
     "preferences-no-mirror-diagnostic": (
         PREFERENCES, 'if [ ! -f "$mirror" ]; then', 'if false; then', "preferences-no-mirror-message",
     ),
@@ -548,19 +605,18 @@ MUTATIONS.update({
         """    printf '%s\\n' '{"version":1,"off":["images"]}' |""", "preferences-missing",
     ),
     "preferences-malformed-off": (
-        PREFERENCES, '    if [ -f "$preferences" ] &&\n'
-        '        RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} raven_json open-preferences "${1-}" 2>/dev/null < "$preferences"; then',
-        '    if [ -f "$preferences" ] && sed \'s/,}/}/g\' "$preferences" |\n'
-        '        RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} raven_json open-preferences "${1-}" 2>/dev/null; then',
+        PREFERENCES, '        RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} ' + PREFS_READ,
+        '        sed \'s/,}/}/g\' "$preferences" |\n'
+        '            RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} ' + PREFS_READ.replace(' < "$preferences"', ''),
         "preferences-malformed",
     ),
     "preferences-accept-nonstring-off": (
-        "status.sh", 'if (scope == "kind-extension" || scope == "off-id") {',
-        'if (scope == "off-id" && take("42")) return 1\n'
-        '            if (scope == "kind-extension" || scope == "off-id") {', "preferences-malformed-off",
+        "status.sh", '                bad_off = 1', '                bad_off = 0', "preferences-malformed-off",
     ),
     "preferences-ignore-version": (
-        "status.sh", 'if (!has_version || !has_off) exit 1', 'if (!has_off) exit 1', "preferences-version",
+        "status.sh", '                if (has_preference_version && !has_version) exit 3\n'
+        '                if (!has_version || !has_off || bad_off) exit 1',
+        '                if (!has_off || bad_off) exit 1', "preferences-version",
     ),
     "preferences-allow-unknown-kind": (
         PREFERENCES, ' || ! known_kind "$1"; then', '; then', "preferences-unknown-exit",
@@ -587,17 +643,16 @@ MUTATIONS.update({
         "preferences-preserve-unknown",
     ),
     "preferences-skip-saving": (
-        PREFERENCES, '&& mv -f -- "$tmp" "$preferences"', '&& :', "preferences-off-result",
+        PREFERENCES, PREFS_RENAME, '        :', "preferences-off-result",
     ),
     "preferences-write-directly": (
-        PREFERENCES, 'printf \'%s\\n\' "$json" > "$tmp" && mv -f -- "$tmp" "$preferences"',
-        'printf \'%s\\n\' "$json" > "$preferences"', "preferences-staged",
+        PREFERENCES, PREFS_RENAME, '        cat "$tmp" > "$preferences"', "preferences-staged",
     ),
     "preferences-append-duplicates": (
         "status.sh", 'if (state == "off" && !disabled[key]) {', 'if (state == "off") {', "preferences-no-duplicate",
     ),
     "preferences-ignore-rename-failure": (
-        PREFERENCES, '&& mv -f -- "$tmp" "$preferences"', '&& { mv -f -- "$tmp" "$preferences" || :; }',
+        PREFERENCES, PREFS_RENAME, PREFS_RENAME + " || :",
         "preferences-rename-failure",
     ),
     "preferences-damage-prior-on-rename-failure": (
@@ -613,8 +668,8 @@ MUTATIONS.update({
         PREFERENCES, 'json=$(read_preferences "$1" "$2")', 'json=$(read_preferences "$1" off)', "preferences-on-result",
     ),
     "preferences-drop-unknown-ids-on-enable": (
-        PREFERENCES, '    json=$(read_preferences "$1" "$2") || exit 1',
-        '    if [ "$2" = on ]; then json=\'{"version":1,"off":[]}\'; else json=$(read_preferences "$1" "$2") || exit 1; fi',
+        PREFERENCES, '    json=$(read_preferences "$1" "$2") || case $? in',
+        '    json=$(if [ "$2" = on ]; then printf \'%s\\n\' \'{"version":1,"off":[]}\'; else read_preferences "$1" "$2"; fi) || case $? in',
         "preferences-on-preserves-unknown",
     ),
     "preferences-ignore-new-mirror-kind": (
@@ -628,21 +683,40 @@ MUTATIONS.update({
 })
 
 WINDOWS_MUTATIONS = {
+    "windows-preferences-accept-empty-kinds": (
+        "open-preferences.ps1", "if (!$kinds.Count) { throw 'Kinds are unavailable.' }",
+        "if (!$kinds.Count) { $kinds = @('html') }",
+        "windows-preferences-empty-kinds-exit",
+    ),
+    "windows-preferences-overwrite-other-version": (
+        "open-preferences.ps1", "    if ($readFailure -eq 'version') {", "    if ($false) {",
+        "windows-preferences-version-update-exit",
+    ),
+    "windows-preferences-overwrite-unreadable": (
+        "open-preferences.ps1", "    if ($readFailure -eq 'unreadable') {", "    if ($false) {",
+        "windows-preferences-unreadable-update-exit",
+    ),
+    "windows-preferences-ignore-rename-failure": (
+        "open-preferences.ps1", "if (![ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)) { throw 'Rename failed.' }",
+        "[void] [ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)",
+        "windows-preferences-rename-failure",
+    ),
     "windows-preferences-allow-unknown-kind": (
         "open-preferences.ps1", ' -or [Array]::IndexOf($kinds, $args[0]) -lt 0', "",
         "windows-preferences-unknown-exit",
     ),
     "windows-preferences-accept-other-version": (
-        "open-preferences.ps1", 'if ((Test-OpenVersion $record) -and $saved -is [array]',
-        'if ($saved -is [array]', "windows-preferences-version",
+        "open-preferences.ps1",
+        'if ($versionField -and (($versionField.Value -isnot [int] -and $versionField.Value -isnot [long]) -or $versionField.Value -ne 1)) {',
+        'if ($false) {', "windows-preferences-version",
     ),
     "windows-preferences-drop-unknown-ids": (
         "open-preferences.ps1", '$off = $saved', '$off = @()', "windows-preferences-preserve-unknown",
     ),
     "windows-preferences-write-directly": (
-        "open-preferences.ps1", 'if ([IO.File]::Exists($preferences)) { [IO.File]::Replace($temp, $preferences, [NullString]::Value) }',
-        'if ([IO.File]::Exists($preferences)) { [IO.File]::WriteAllText($preferences, $json) }',
-        "windows-preferences-atomic-old-handle",
+        "open-preferences.ps1", "if (![ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)) { throw 'Rename failed.' }",
+        '[IO.File]::WriteAllText($preferences, $json)',
+        "windows-preferences-atomic-old-link",
     ),
     "windows-preferences-bom": (
         "open-preferences.ps1", '$bytes = [Text.Encoding]::UTF8.GetBytes($json)',

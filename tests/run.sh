@@ -123,6 +123,12 @@ export PATH="$work/bin:$PATH"
     equal preferences-legacy-exit 1 "$code"
     contains preferences-legacy-message 'Update or start Context Raven' "$result"
     equal preferences-legacy-no-write "$before" "$(ls -a "$config")"
+    printf '%s\n' '{"version":1,"opens":["md"],"kinds":{}}' > "$CONTEXT_RAVEN_MIRROR"
+    code=0
+    result=$("$command" html off 2>&1) || code=$?
+    equal preferences-empty-kinds-exit 1 "$code"
+    equal preferences-empty-kinds-message 'Update or start Context Raven to make the file-opening settings available.' "$result"
+    equal preferences-empty-kinds-no-write "$before" "$(ls -a "$config")"
     sed -n '2,$p' "$repo/plugins/context-raven/tests/open-mirror.ts" |
         sed '1s/^[^`]*`//; $s/`$//' > "$CONTEXT_RAVEN_MIRROR"
     equal preferences-missing "$all_on" "$("$command")"
@@ -133,6 +139,25 @@ export PATH="$work/bin:$PATH"
     equal preferences-version "$all_on" "$("$command")"
     printf '%s\n' '{"version":1,"off":["images",42]}' > "$preferences"
     equal preferences-malformed-off "$all_on" "$("$command")"
+
+    check_refused_update() {
+        cp "$preferences" "$work/preferences-refused"
+        before=$(ls -a "$config")
+        code=0
+        result=$("$command" html off 2>&1) || code=$?
+        equal "preferences-$1-update-exit" 1 "$code"
+        equal "preferences-$1-update-message" "$2" "$result"
+        cmp -s "$work/preferences-refused" "$preferences" || fail "preferences-$1-update-keeps-bytes"
+        equal "preferences-$1-update-no-stage" "$before" "$(ls -a "$config")"
+    }
+
+    printf '%s\n' '{"version":2,"off":["images","future"],"extra":1}' > "$preferences"
+    check_refused_update version 'Update the Context Raven plugin to change file-opening settings.'
+    python3 -c 'import json; d=0
+for _ in range(40): d=[d]
+print(json.dumps({"version":1,"off":["images","future"],"extra":d}))' > "$preferences"
+    check_refused_update unreadable "Could not read file-opening settings. Remove $preferences to reset them."
+
     printf '%s\n' '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}' > "$preferences"
     cp "$preferences" "$work/preferences-before"
     for kind in fonts "../images" "images
@@ -173,6 +198,47 @@ fonts"; do
     python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["kinds"]["future kind"]=["ext"]; json.dump(d,open(p,"w"))' "$CONTEXT_RAVEN_MIRROR"
     equal preferences-mirror-defined-kind "$(printf '%s\n' "$all_on" 'future kind off')" "$("$command" 'future kind' off)"
     equal preferences-only-config-files "$(printf '%s\n' . .. app-mirror.json open-preferences.json)" "$(ls -a "$config")"
+
+    if [ "$(id -u)" -ne 0 ]; then (
+        cp "$preferences" "$work/preferences-before-readonly"
+        before=$(ls -a "$config")
+        trap 'chmod u+w "$config"' 0
+        chmod a-w "$config"
+        code=0
+        result=$("$command" images off 2>&1) || code=$?
+        equal preferences-readonly-exit 1 "$code"
+        equal preferences-readonly-message 'Could not save file-opening settings.' "$result"
+        cmp -s "$work/preferences-before-readonly" "$preferences" || fail preferences-readonly-keeps-bytes
+        equal preferences-readonly-no-stage "$before" "$(ls -a "$config")"
+    ); else
+        printf '%s\n' 'SKIP read-only preferences directory (root can write)'
+    fi
+
+    mv "$preferences" "$work/preferences-before-directory"
+    # Create a real directory at the destination after the staged file has been created.
+    # An unguarded mv would put the staged file inside it and report success.
+    cat > "$work/bin/mktemp" <<'STUB'
+#!/bin/sh
+staged=$(command -p mktemp "$@") || exit 1
+if [ -n "${RAVEN_TEST_PREFS_DIRECTORY:-}" ]; then
+    mkdir "$RAVEN_TEST_PREFS_DIRECTORY" || exit 1
+fi
+printf '%s\n' "$staged"
+STUB
+    chmod +x "$work/bin/mktemp"
+    code=0
+    result=$(RAVEN_TEST_PREFS_DIRECTORY="$preferences" "$command" images off 2>&1) || code=$?
+    equal preferences-directory-exit 1 "$code"
+    equal preferences-directory-message 'Could not save file-opening settings.' "$result"
+    equal preferences-directory-empty "$(printf '%s\n' . ..)" "$(ls -a "$preferences")"
+    equal preferences-directory-no-stage "$(printf '%s\n' . .. app-mirror.json open-preferences.json)" "$(ls -a "$config")"
+    code=0
+    result=$("$command" images off 2>&1) || code=$?
+    equal preferences-existing-directory-exit 1 "$code"
+    equal preferences-existing-directory-message "Could not read file-opening settings. Remove $preferences to reset them." "$result"
+    rmdir "$preferences"
+    equal preferences-first-update "$(printf '%s\n' "$images_off" 'future kind on')" "$("$command" images off)"
+    equal preferences-first-persisted "$(printf '%s\n' "$images_off" 'future kind on')" "$("$command")"
     printf '%s\n' 'PASS file-opening preferences on disk'
 )
 

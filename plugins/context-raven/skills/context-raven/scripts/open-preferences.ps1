@@ -65,15 +65,37 @@ if ($args.Count -ne 0) {
 $directory = [IO.Path]::GetDirectoryName($mirror)
 $preferences = Join-Path $directory 'open-preferences.json'
 [string[]] $off = @()
+$readFailure = $null
+$entryFound = $false
 try {
+    # Probe the entry itself so a failed read of an existing link is not treated as missing.
+    [void] [IO.File]::GetAttributes($preferences)
+    $entryFound = $true
     $record = Read-OpenJson $preferences
-    $saved = (Get-OpenField $record 'off').Value
-    if ((Test-OpenVersion $record) -and $saved -is [array] -and !@($saved | Where-Object { $_ -isnot [string] }).Count) {
-        $off = $saved
+    $versionField = Get-OpenField $record 'version'
+    if ($versionField -and (($versionField.Value -isnot [int] -and $versionField.Value -isnot [long]) -or $versionField.Value -ne 1)) {
+        $readFailure = 'version'
+    } else {
+        $saved = (Get-OpenField $record 'off').Value
+        if ($versionField -and $saved -is [array] -and !@($saved | Where-Object { $_ -isnot [string] }).Count) {
+            $off = $saved
+        } else { $readFailure = 'unreadable' }
     }
-} catch { }
+} catch {
+    if ($entryFound -or $_.Exception.GetBaseException() -isnot [IO.FileNotFoundException]) {
+        $readFailure = 'unreadable'
+    }
+}
 
 if ($requested) {
+    if ($readFailure -eq 'version') {
+        [Console]::Error.WriteLine('Update the Context Raven plugin to change file-opening settings.')
+        exit 1
+    }
+    if ($readFailure -eq 'unreadable') {
+        [Console]::Error.WriteLine("Could not read file-opening settings. Remove $preferences to reset them.")
+        exit 1
+    }
     if ($state -ceq 'on') { $off = @($off | Where-Object { ![string]::Equals($_, $requested, [StringComparison]::Ordinal) }) }
     elseif ([Array]::IndexOf($off, $requested) -lt 0) { $off += $requested }
 
@@ -87,8 +109,15 @@ if ($requested) {
             $bytes = [Text.Encoding]::UTF8.GetBytes($json)
             $stream.Write($bytes, 0, $bytes.Length)
         } finally { $stream.Dispose() }
-        if ([IO.File]::Exists($preferences)) { [IO.File]::Replace($temp, $preferences, [NullString]::Value) }
-        else { [IO.File]::Move($temp, $preferences) }
+        # A same-volume rename replaces the directory entry without deleting it first.
+        # Only MOVEFILE_REPLACE_EXISTING is enabled, so cross-volume copy is unavailable.
+        if (!('ContextRaven.PreferenceFile' -as [type])) {
+            Add-Type -Namespace ContextRaven -Name PreferenceFile -ErrorAction Stop -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+public static extern bool MoveFileExW(string source, string destination, uint flags);
+'@
+        }
+        if (![ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)) { throw 'Rename failed.' }
     } catch {
         [Console]::Error.WriteLine('Could not save file-opening settings.')
         exit 1

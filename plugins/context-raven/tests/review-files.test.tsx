@@ -515,6 +515,13 @@ describe('which app opens a file', () => {
     expect(w.runs).toEqual([['open', MOCK]])
   })
 
+  test('an empty kinds map keeps legacy HTML routing', async ($, on) => {
+    const mirror = '{"version":1,"opens":["md"],"kinds":{}}'
+    const w = world(on, ALL, false, [], { mirror, preferences: preferences('html') })
+    await press($, MOCK)
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(MOCK)])
+  })
+
   test('a link to media is judged by the real extension and opened by the real path', async ($, on) => {
     const LINKED = '/r/link/shot.link'
     const w = world(on, [...ALL, LINKED], false, [], { mirror: MIRROR_OPENS, real: { [LINKED]: SHOT } })
@@ -587,6 +594,17 @@ describe('which app opens a file', () => {
     await press($, SHOT)
     expect(w.runs).toEqual([['xdg-open', SHOT]])
     expect(w.reads).toEqual([])
+  })
+
+  test('Linux clicks hand Markdown and HTML to open.sh', async ($, on) => {
+    const w = world(on, ALL, false, [], { platform: 'linux' })
+    await start($)
+    await offer($, [R, M])
+    const ui = await band($)
+    await ui.press({ key: 'file:' + REPORT })
+    await ui.press({ key: 'file:' + MOCK })
+    expect(w.runs.map(([shell, script, path]) => [shell, script?.endsWith('/skills/context-raven/scripts/open.sh'), path]))
+      .toEqual([['sh', true, REPORT], ['sh', true, MOCK]])
   })
 })
 

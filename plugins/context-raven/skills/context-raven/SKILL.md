@@ -69,7 +69,7 @@ Give the path in your reply too. In other clients, give the path only. Open a fi
 When asked to switch where agent-offered files open, map HTML to `html`, images or pictures to `images`, video or audio to `video-audio`, and YAML or JSON to `yaml-json`.
 Use `off` for the system default app (for example Preview if set as default) and `on` for Context Raven. Markdown always opens in Context Raven.
 Run `"$skill_dir/scripts/open-preferences.sh" "$kind" "$state"` or `& "$skillDir/scripts/open-preferences.ps1" $kind $state` on Windows. Run without arguments to list the settings.
-Report the result and tell the user the same switch is on the app's **Plugin** page under **Where files open**.
+On success, report the result and mention **Where files open** on the app's **Plugin** page. On failure, relay the action in the error, such as starting or updating the desktop app.
 
 ## Watch a folder or show it in the app
 
