@@ -99,7 +99,11 @@ Enable the local card server in your Codex user configuration and start a local 
 enabled = true
 ```
 
-The agent can offer several Markdown files in one row. Each button carries a short description. Click a description to open it in Context Raven. After a successful open, its button disappears. The row closes after the last document opens. A failed open leaves the button available. **Skryť** dismisses the remaining documents in that offer. The server keeps the target on this Mac until you hide the offer or the tool connection ends. The card callback takes the offer ID and the selected document’s position. Request a fresh offer if the connection restarted or the file was replaced. The file contents are never read by this server. The path supplied by the agent is a Codex tool argument and can appear in the chat history.
+The agent can offer several Markdown files (`.md` or `.markdown`) in one row. Each button carries a short description. The card defaults to **View:** and **Hide**. The agent can supply a heading and a Hide label in the language it uses with you.
+
+Click a description to open the file in Context Raven. Its button disappears after it opens. The row closes after the last document opens, and **Hide** dismisses the offer at any time between opens. If an open fails, the card tells you whether to try again or request a fresh offer. A saved edit stays available at the same path.
+
+The server keeps the target on this Mac until you hide the offer or the tool connection ends. The card callback takes the offer ID and the selected document’s position. The server does not read file contents. The path supplied by the agent is a Codex tool argument and can appear in the chat history.
 
 ## Add project folders
 

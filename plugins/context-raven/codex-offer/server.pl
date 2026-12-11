@@ -2,13 +2,20 @@ use strict;
 use utf8;
 use warnings;
 use JSON::PP qw(encode_json decode_json);
-use Encode qw(encode_utf8);
+use Encode qw(encode encode_utf8);
 use Cwd qw(realpath);
 use FindBin;
 use File::Basename qw(dirname);
+use POSIX qw(_exit);
 
 # One local stdio connection owns its offers. A restarted connection fails closed.
 my %offers;
+my %dismissed;
+my $expired_text = 'This offer has expired. Ask for the files again.';
+my $bad_index_text = 'This selection is unavailable. Ask for the files again.';
+my $markdown_extension = qr/\.(?:md|markdown)\z/i;
+# Claude Code normalizes ECMAScript whitespace and counts UTF-16 code units.
+my $row_whitespace = qr/[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]/;
 my $uri = 'ui://context-raven/markdown-offer-v5.html';
 my %card_uris = map { ("ui://context-raven/markdown-offer-v$_.html", 1) } (3, 4, 5);
 my $mime = 'text/html;profile=mcp-app';
@@ -18,12 +25,14 @@ my $resource = { uri => $uri, mimeType => $mime, name => 'Markdown offer' };
 my $handoff = "$FindBin::Bin/../skills/context-raven/scripts/open.sh";
 my $string = { type => 'string', minLength => 1 };
 my $fields = { path => $string, label => { %$string, maxLength => 80 } };
+my $row_text = {type => 'string'};
 my $document = { type => 'object', required => [qw(path label)], additionalProperties => JSON::PP::false, properties => $fields };
 my $offer = {
     name => 'offer_markdown',
-    description => 'Offer local Markdown documents in one clickable row. For multiple documents send files, an ordered array of existing absolute paths and distinct short labels in the user’s language. For one file send path and label. The user chooses which document to open.',
+    description => 'Offer local Markdown documents in one clickable row. For multiple documents send files, an ordered array of existing absolute paths and distinct short labels. For one file send path and label. Write labels, heading and hide in the language you use with the user. For English, omit heading and hide to use View: and Hide. The user chooses which document to open.',
     inputSchema => { type => 'object', additionalProperties => JSON::PP::false,
-                     properties => { %$fields, files => { type => 'array', minItems => 1, items => $document } } },
+                     properties => { %$fields, heading => $row_text, hide => $row_text,
+                                     files => { type => 'array', minItems => 1, items => $document } } },
     _meta => $ui,
 };
 my $open = {
@@ -44,17 +53,34 @@ sub result {
     return { content => [{ type => 'text', text => $text }], isError => $error ? JSON::PP::true : JSON::PP::false };
 }
 
+sub open_error {
+    my ($text, $retry) = @_;
+    return { %{result($text, 1)}, structuredContent => {retry => $retry ? JSON::PP::true : JSON::PP::false} };
+}
+
 sub markdown_target {
     my ($path) = @_;
-    return unless defined $path && $path =~ m{\A/} && $path !~ /\0/ && $path =~ /\.md\z/i && -f $path;
+    return unless defined $path && $path =~ m{\A/} && $path !~ /\0/ && $path =~ $markdown_extension;
     my $target = realpath($path);
-    return defined $target && $target =~ /\.md\z/i ? $target : undef;
+    return defined $target && $target =~ $markdown_extension && -f $target ? $target : undef;
 }
 
 sub offer_markdown {
     my ($args) = @_;
-    my $files = exists $args->{files} ? $args->{files} : [$args];
-    return result('Use files alone for a group.', 1) if exists $args->{files} && keys(%$args) != 1;
+    my %file_args = %$args;
+    my %texts;
+    for my $field (qw(heading hide)) {
+        my $value = delete $file_args{$field};
+        # Match Claude Code's fallback for a value that was not a JSON string.
+        next unless encode_json([$value]) =~ /\A\["/;
+        $value =~ s/$row_whitespace+/ /g;
+        $value =~ s/\A | \z//g;
+        return result("`$field` is longer than 30 characters. Use 30 or fewer.", 1)
+            if length(encode('UTF-16LE', $value)) > 60;
+        $texts{$field} = $value if length($value);
+    }
+    my $files = exists $file_args{files} ? $file_args{files} : [\%file_args];
+    return result('Use files without path or label for a group.', 1) if exists $file_args{files} && keys(%file_args) != 1;
     return result('Give at least one Markdown file.', 1) unless ref($files) eq 'ARRAY' && @$files;
     my (@targets, @labels);
     my %used_labels;
@@ -68,16 +94,15 @@ sub offer_markdown {
         $label =~ s/\s+/ /g;
         return result('Give each document a distinct label.', 1) if $used_labels{$label}++;
         my $target = markdown_target(encode_utf8($path));
-        my @stat = defined $target ? stat($target) : ();
-        return result('Use the absolute path of an existing Markdown file.', 1) unless @stat;
-        push @targets, [$target, @stat[0,1]];
+        return result('Use the absolute path of an existing Markdown file.', 1) unless defined $target;
+        push @targets, $target;
         push @labels, $label;
     }
     open my $random, '<:raw', '/dev/urandom' or die 'Random source unavailable';
     read($random, my $bytes, 24) == 24 or die 'Random source unavailable';
     my $id = unpack('H*', $bytes);
     $offers{$id} = {targets => \@targets, opened => {}};
-    my $meta = { %$ui, offerId => $id, labels => \@labels };
+    my $meta = { %$ui, %texts, offerId => $id, labels => \@labels };
     $meta->{label} = $labels[0] if @labels == 1;
     return { %{result('Markdown offered.')}, _meta => $meta };
 }
@@ -85,20 +110,39 @@ sub offer_markdown {
 sub open_offer {
     my ($args) = @_;
     my $id = $args->{id};
-    return result('Offer unavailable.', 1) unless keys(%$args) == (exists $args->{index} ? 2 : 1) && defined $id && !ref($id) && exists $offers{$id};
+    return open_error($expired_text, 0) unless defined $id && !ref($id) && exists $offers{$id};
     my $targets = $offers{$id}{targets};
     my $index = exists $args->{index} ? $args->{index} : @$targets == 1 ? 0 : undef;
-    return result('Select a document in this offer.', 1) unless defined $index && !ref($index) &&
+    return open_error($bad_index_text, 0) unless
+        keys(%$args) == (exists $args->{index} ? 2 : 1) && defined $index && !ref($index) &&
         $index =~ /\A(?:0|[1-9][0-9]*)\z/ && $index < @$targets;
-    my ($path, $device, $inode) = @{$targets->[$index]};
+    my $path = $targets->[$index];
     my $target = markdown_target($path);
-    my @stat = defined $target && $target eq $path ? stat($target) : ();
-    return result('The file changed. Request a new offer.', 1) unless @stat && $stat[0] == $device && $stat[1] == $inode;
-    # open.sh records the client and the current Git project for its local activity indicator.
-    local $ENV{CONTEXT_RAVEN_SEEN_CLIENT} = 'codex';
-    chdir dirname($target) or return result('The folder is unavailable.', 1);
-    my $status = system {$handoff} $handoff, $target;
-    return result('Could not open the file.', 1) if $status != 0;
+    return open_error('The file was moved or deleted. Ask for it again.', 0) unless defined $target && $target eq $path;
+
+    my $handoff_error = 'Could not open the file in Context Raven. Check that the app is installed, then try again.';
+    # Keep a chdir failure distinct from any exit code returned by open.sh.
+    pipe(my $folder_status, my $report_folder_failure) or return open_error($handoff_error, 1);
+    my $child = fork();
+    return open_error($handoff_error, 1) unless defined $child;
+    if ($child == 0) {
+        close $folder_status;
+        if (!chdir dirname($target)) {
+            syswrite($report_folder_failure, '1');
+            _exit(1);
+        }
+        close $report_folder_failure;
+        # Stdout carries JSON-RPC to Codex: nothing the opener prints may reach it.
+        open(STDOUT, '>&', \*STDERR) && open(STDIN, '<', '/dev/null') or _exit(1);
+        # open.sh records the client and the current Git project.
+        $ENV{CONTEXT_RAVEN_SEEN_CLIENT} = 'codex';
+        exec 'sh', $handoff, $target or _exit(1);
+    }
+    close $report_folder_failure;
+    return open_error($handoff_error, 1) unless waitpid($child, 0) == $child;
+    my $status = $?;
+    return open_error('The folder is unavailable. Try again.', 1) if sysread($folder_status, my $reason, 1);
+    return open_error($handoff_error, 1) if $status != 0;
     $offers{$id}{opened}{$index} = 1;
     return result('Opened.');
 }
@@ -122,21 +166,25 @@ sub dispatch {
     }
     if ($method eq 'tools/call') {
         my $args = $params->{arguments};
+        if ($params->{name} eq 'open_offer') {
+            return open_error($bad_index_text, 0) unless ref($args) eq 'HASH';
+            return open_offer($args);
+        }
         return result('Invalid arguments.', 1) unless ref($args) eq 'HASH';
         return offer_markdown($args) if $params->{name} eq 'offer_markdown';
         if ($params->{name} eq 'offer_status') {
             my $id = $args->{id};
             return result('Invalid arguments.', 1) unless keys(%$args) == 1 && defined $id && !ref($id);
             my $offer = $offers{$id};
-            my $state = $offer ? {opened => [map { 0 + $_ } keys %{$offer->{opened}}]} : {dismissed => JSON::PP::true};
+            my $state = $offer ? {opened => [map { 0 + $_ } keys %{$offer->{opened}}]}
+                : $dismissed{$id} ? {dismissed => JSON::PP::true} : {expired => JSON::PP::true};
             return { %{result('Offer state.')}, structuredContent => $state };
         }
         if ($params->{name} eq 'dismiss_offer') {
             return result('Invalid arguments.', 1) unless keys(%$args) == 1 && defined $args->{id} && !ref($args->{id});
-            delete $offers{$args->{id}};
+            $dismissed{$args->{id}} = 1 if delete $offers{$args->{id}};
             return result('Dismissed.');
         }
-        return open_offer($args) if $params->{name} eq 'open_offer';
     }
     return undef;
 }

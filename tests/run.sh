@@ -46,6 +46,10 @@ case "${1-}" in
     contextraven://watch\?*) python3 "$WATCH_FIXTURE" capture "$1" || exit 1 ;;
 esac
 printf '%s\n' "${0##*/}" "$@" >> "$OPENER_LOG"
+if [ -n "${RAVEN_TEST_HANDOFF_LOG:-}" ]; then
+    printf '%s\n' "${CONTEXT_RAVEN_SEEN_CLIENT:-}" "$(pwd -P)" "$(cat "$3")" >> "$RAVEN_TEST_HANDOFF_LOG"
+fi
+[ "${RAVEN_TEST_HANDOFF_NOISE:-}" != 1 ] || printf '%s\n' 'opener output on stdout'
 [ "${RAVEN_TEST_HANDOFF_FAIL:-}" != 1 ]
 STUB
 done
@@ -678,10 +682,6 @@ open_help=$(sed -n '/^## Open a file$/,/^## Send feedback$/p' "$scripts/../SKILL
 contains skill-open-command 'The open commands hand the file directly to Context Raven.' "$open_help"
 case "$open_help" in *'The View row'*) fail 'skill-open-command describes the View row' ;; esac
 
-if [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/perl ]; then
-    OPENER_LOG="$work/codex-offer-opener" python3 "$repo/tests/codex-offer.py"
-    if command -v node >/dev/null 2>&1; then node "$repo/tests/codex-card.cjs"; fi
-fi
 sh "$repo/tests/install.sh" "$scripts" "$work" || exit "$?"
 
 git init -q "$work/project"
@@ -1210,6 +1210,10 @@ if command -v claude >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR="$work/claude" claude plugin test "$repo/plugins/context-raven"
 else
     printf '%s\n' 'SKIP View row (Claude Code unavailable)'
+fi
+if [ "$(command -p uname -s)" = Darwin ] && [ -x /usr/bin/perl ]; then
+    OPENER_LOG="$work/codex-offer-opener" python3 "$repo/tests/codex-offer.py"
+    if command -v node >/dev/null 2>&1; then node "$repo/tests/codex-card.cjs"; fi
 fi
 # Close the test server and remove the fixtures before validating repository JSON.
 cleanup

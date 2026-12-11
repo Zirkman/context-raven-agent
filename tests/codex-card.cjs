@@ -6,25 +6,49 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '../plugins/context-raven/codex-offer/card.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function mount(id, labels, widgetState) {
+function mount(id, labels, widgetState, texts = {}) {
   const buttons = [];
-  const elements = {'.row': {hidden: true}, '#hide': {}, '#status': {hidden: true}};
+  const heading = {textContent: html.match(/<strong>([^<]*)<\/strong>/)[1]};
+  const hide = {textContent: html.match(/<button id="hide">([^<]*)<\/button>/)[1], disabled: false, focus() {}};
+  const elements = {'.row': {hidden: true}, '#hide': hide, '#status': {hidden: true}};
+  elements['.row'].querySelector = selector => { assert.equal(selector, 'strong'); return heading; };
   elements['.row'].insertBefore = (button, anchor) => {assert.equal(anchor, elements['#hide']); buttons.push(button);};
   const calls = [];
   const parent = {postMessage: message => calls.push(message)};
   const openai = {widgetState, setWidgetState(state) { this.widgetState = state; }};
+  const timers = new Map();
+  let now = 0;
+  let nextTimer = 1;
   let receive;
   const context = {
     parent, window: {openai},
-    document: {createElement: tag => {assert.equal(tag, 'button'); return {focus() {}};}, querySelector: selector => elements[selector], body: {}, documentElement: {style: {}}},
+    document: {createElement: tag => {
+      assert.equal(tag, 'button');
+      const button = {disabled: false, focus() {}, remove() { buttons.splice(buttons.indexOf(button), 1); }};
+      return button;
+    }, querySelector: selector => elements[selector], body: {}, documentElement: {style: {}}},
     addEventListener(event, callback) { if (event === 'message') receive = callback; },
     ResizeObserver: class { observe() {} },
+    setTimeout(callback, delay) {
+      const timer = nextTimer++;
+      timers.set(timer, {callback, at: now + delay});
+      return timer;
+    },
+    clearTimeout(timer) { timers.delete(timer); },
   };
   vm.runInNewContext(script, context);
   const deliver = message => receive({source: parent, data: {jsonrpc: '2.0', ...message}});
   deliver({id: 1, result: {}});
-  deliver({method: 'ui/notifications/tool-result', params: {_meta: {offerId: id, ...(labels ? {labels} : {label: id})}}});
-  return {elements, buttons, deliver, openai, calls: () => calls.filter(m => m.method === 'tools/call')};
+  deliver({method: 'ui/notifications/tool-result', params: {_meta: {offerId: id, ...(labels ? {labels} : {label: id}), ...texts}}});
+  function advance(ms) {
+    now += ms;
+    for (const [timer, {callback, at}] of timers) {
+      if (at > now) continue;
+      timers.delete(timer);
+      callback();
+    }
+  }
+  return {elements, heading, buttons, deliver, advance, openai, calls: () => calls.filter(m => m.method === 'tools/call')};
 }
 
 function visible(card) {
@@ -43,6 +67,15 @@ function request(card, index) {
 
 const first = mount('first');
 const second = mount('second');
+assert.equal(first.heading.textContent, 'View:');
+assert.equal(first.elements['#hide'].textContent, 'Hide');
+const localized = mount('localized', ['Návrh'], undefined, {heading: 'Pozri:', hide: 'Skryť'});
+assert.equal(localized.heading.textContent, 'Pozri:');
+assert.equal(localized.elements['#hide'].textContent, 'Skryť');
+localized.deliver({method: 'ui/notifications/tool-result', params: {_meta: {offerId: 'english', labels: ['Draft']}}});
+assert.equal(localized.heading.textContent, 'View:');
+assert.equal(localized.elements['#hide'].textContent, 'Hide');
+assert.deepEqual(visible(localized), ['Draft']);
 assert.equal(first.calls().length, 0);
 const firstOpen = request(first, 0);
 assert.deepEqual(visible(first), ['first']);
@@ -84,7 +117,6 @@ assert.equal(reopened.elements['.row'].hidden, true);
 second.elements['#hide'].onclick();
 assert.equal(second.elements['.row'].hidden, true);
 assert.equal(second.calls()[0].params.name, 'dismiss_offer');
-console.log('PASS successful selection disappears, failure can retry, last document closes the row');
 
 const interrupted = mount('interrupted', labels);
 request(interrupted, 1);
@@ -100,3 +132,98 @@ request(pendingLast, 0);
 const completedLast = mount('last', undefined, pendingLast.openai.widgetState);
 completedLast.deliver({id:completedLast.calls()[0].id, result:{structuredContent:{opened:[0]}}});
 assert(completedLast.elements['.row'].hidden);
+
+const dismissed = mount('interrupted', labels, interrupted.openai.widgetState);
+dismissed.deliver({id: dismissed.calls()[0].id, result: {structuredContent: {dismissed: true}}});
+assert.equal(dismissed.elements['.row'].hidden, true);
+
+const blocked = mount('failures', labels);
+function replyError(card, call, retry, text) {
+  card.deliver({id: call.id, result: {isError: true, structuredContent: {retry}, content: [{type: 'text', text}]}});
+  assert.equal(card.elements['#status'].textContent, text);
+  assert.equal(card.elements['#status'].hidden, false);
+}
+replyError(blocked, request(blocked, 0), false, 'The file was moved or deleted. Ask for it again.');
+assert.deepEqual(blocked.buttons.map(button => button.disabled), [true, false, false]);
+assert.deepEqual(visible(blocked), labels);
+assert.equal(blocked.elements['#hide'].disabled, false);
+const blockedView = mount('failures', labels, blocked.openai.widgetState);
+assert.deepEqual(blockedView.buttons.map(button => button.disabled), [true, false, false]);
+assert.equal(blockedView.elements['#status'].textContent, 'The file was moved or deleted. Ask for it again.');
+assert.equal(blockedView.elements['#status'].hidden, false);
+blocked.buttons[0].onclick();
+assert.equal(blocked.calls().length, 1);
+replyError(blocked, request(blocked, 1), true,
+  'Could not open the file in Context Raven. Check that the app is installed, then try again.');
+assert.deepEqual(blocked.buttons.map(button => button.disabled), [true, false, false]);
+for (const response of [{error: {code: -32603, message: 'Internal error'}}, {}]) {
+  const call = request(blocked, 1);
+  blocked.deliver({id: call.id, ...response});
+  assert.equal(blocked.elements['#status'].textContent, 'Could not open the file. Try again.');
+  assert.equal(blocked.elements['#status'].hidden, false);
+  assert.deepEqual(blocked.buttons.map(button => button.disabled), [true, false, false]);
+}
+for (const index of [1, 2]) {
+  const call = request(blocked, index);
+  blocked.deliver({id: call.id, result: {isError: false}});
+}
+assert.deepEqual(visible(blocked), ['Správa']);
+assert.equal(blocked.elements['.row'].hidden, false);
+assert.equal(blocked.elements['#hide'].disabled, false);
+
+const expired = mount('expiry', labels, {offerId: 'expiry', opened: [1], opening: true});
+const lookup = expired.calls()[0];
+assert.equal(lookup.params.name, 'offer_status');
+expired.deliver({id: lookup.id, result: {structuredContent: {expired: true}}});
+assert.equal(expired.elements['.row'].hidden, false);
+assert.deepEqual(visible(expired), ['Správa', 'Harmonogram']);
+assert.deepEqual(expired.buttons.map(button => button.disabled), [true, false, true]);
+assert.equal(expired.elements['#status'].textContent, 'This offer has expired. Ask for the files again.');
+assert.equal(expired.elements['#status'].hidden, false);
+expired.buttons[0].onclick();
+expired.buttons[2].onclick();
+assert.equal(expired.calls().length, 1);
+expired.elements['#hide'].onclick();
+assert.equal(expired.elements['.row'].hidden, true);
+
+const stalled = mount('stalled', labels);
+const stalledOpen = request(stalled, 1);
+assert.equal(stalled.openai.widgetState.opening, true);
+stalled.advance(14_999);
+assert(stalled.buttons.every(button => button.disabled));
+assert.equal(stalled.elements['#hide'].disabled, true);
+assert.equal(stalled.elements['#status'].hidden, true);
+stalled.advance(1);
+assert(stalled.buttons.every(button => !button.disabled));
+assert.equal(stalled.elements['#hide'].disabled, false);
+assert.equal(stalled.elements['#status'].textContent, 'No answer from Codex. Try again.');
+assert.equal(stalled.elements['#status'].hidden, false);
+assert.equal(stalled.openai.widgetState.opening, false);
+stalled.deliver({id: stalledOpen.id, result: {isError: false}});
+assert.deepEqual(visible(stalled), labels);
+assert.equal(stalled.elements['#status'].textContent, 'No answer from Codex. Try again.');
+const restarted = request(stalled, 1);
+stalled.deliver({id: stalledOpen.id, result: {isError: false}});
+assert.deepEqual(visible(stalled), labels);
+assert(stalled.buttons.every(button => button.disabled));
+stalled.advance(14_999);
+stalled.deliver({id: restarted.id, result: {isError: false}});
+stalled.advance(1);
+assert.deepEqual(visible(stalled), ['Správa', 'Harmonogram']);
+assert.equal(stalled.elements['#status'].hidden, true);
+
+const lostView = mount('before-remount', labels);
+request(lostView, 0);
+const stalledRestore = mount('before-remount', labels, lostView.openai.widgetState);
+const restoreRequest = stalledRestore.calls()[0];
+assert.equal(restoreRequest.params.name, 'offer_status');
+assert.equal(stalledRestore.elements['.row'].hidden, true);
+stalledRestore.advance(15_000);
+assert.equal(stalledRestore.elements['.row'].hidden, false);
+assert(stalledRestore.buttons.every(button => !button.disabled));
+assert.equal(stalledRestore.elements['#hide'].disabled, false);
+assert.equal(stalledRestore.elements['#status'].textContent, 'No answer from Codex. Try again.');
+stalledRestore.deliver({id: restoreRequest.id, result: {structuredContent: {opened: [0]}}});
+assert.deepEqual(visible(stalledRestore), labels);
+request(stalledRestore, 0);
+console.log('PASS Codex Markdown card: labels, retry, expiry and 15-second timeout');

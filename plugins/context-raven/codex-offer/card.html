@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="sk">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ponuka dokumentu</title>
+<title>Markdown offer</title>
 <style>
   :root { color-scheme: light dark; font: 14px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
   body { margin: 0; color: var(--color-text-primary, CanvasText); }
@@ -18,23 +18,29 @@
   button:disabled { cursor: default; opacity: .65; }
   #status { margin: 0; padding: 4px 12px; }
 </style>
-<div class="row" hidden><strong>Pozri:</strong><button id="hide">Skryť</button></div>
+<div class="row" hidden><strong>View:</strong><button id="hide">Hide</button></div>
 <p id="status" role="status" hidden></p>
 <script>
   const row = document.querySelector(".row");
+  const heading = row.querySelector("strong");
   let buttons = [];
+  const blocked = new Set();
   const hideButton = document.querySelector("#hide");
   const statusText = document.querySelector("#status");
+  const expiredText = "This offer has expired. Ask for the files again.";
+  const openError = "Could not open the file. Try again.";
+  const timeoutText = "No answer from Codex. Try again.";
+  const timeoutMs = 15_000;
   let offerId;
   let finished = false;
   let pending = null;
-  let restoreId = null;
+  let restoring = null;
   let nextId = 2;
   function send(message) {
     parent.postMessage({jsonrpc: "2.0", ...message}, "*");
   }
   function hideOffer() {
-    if (finished || !offerId) return;
+    if (finished || pending || !offerId) return;
     finished = true;
     send({id: nextId++, method: "tools/call", params: {name: "dismiss_offer", arguments: {id: offerId}}});
     row.hidden = statusText.hidden = true;
@@ -42,7 +48,33 @@
   }
   function saveProgress(opening) {
     const opened = buttons.flatMap((button, index) => button.hidden ? [index] : []);
-    window.openai?.setWidgetState?.({offerId, opened, opening});
+    const state = {offerId, opened, opening};
+    if (blocked.size) state.blocked = [...blocked];
+    if (!statusText.hidden) state.status = statusText.textContent;
+    window.openai?.setWidgetState?.(state);
+  }
+  function showStatus(text) {
+    statusText.textContent = text;
+    statusText.hidden = false;
+  }
+  function showTimeout() {
+    showStatus(timeoutText);
+    saveProgress(false);
+  }
+  function clearRestore() {
+    if (restoring?.timer !== undefined) clearTimeout(restoring.timer);
+    restoring = null;
+  }
+  function focusNext(index) {
+    const available = button => !button.hidden && !button.disabled;
+    const next = buttons.slice(index + 1).find(available) ?? buttons.find(available) ?? hideButton;
+    next.focus();
+  }
+  function releaseOpen() {
+    clearTimeout(pending.timer);
+    pending = null;
+    buttons.forEach((button, index) => { button.disabled = blocked.has(index); });
+    hideButton.disabled = false;
   }
   function setTheme(context) {
     if (context?.theme === "light" || context?.theme === "dark") {
@@ -64,33 +96,59 @@
       if (!Array.isArray(labels) || !labels.length || !labels.every(label => typeof label === "string")) return;
       const saved = window.openai?.widgetState;
       if (saved?.dismissed) return;
-      const opened = new Set(saved?.offerId === offer.offerId && Array.isArray(saved.opened) ? saved.opened : []);
+      const savedOffer = saved?.offerId === offer.offerId ? saved : undefined;
+      const opened = new Set(Array.isArray(savedOffer?.opened) ? savedOffer.opened : []);
       offerId = offer.offerId;
+      clearRestore();
+      blocked.clear();
+      if (Array.isArray(savedOffer?.blocked)) savedOffer.blocked.forEach(index => blocked.add(index));
+      statusText.hidden = true;
+      if (savedOffer?.status) showStatus(savedOffer.status);
+      heading.textContent = offer.heading || "View:";
+      hideButton.textContent = offer.hide || "Hide";
       for (const button of buttons) button.remove();
       buttons = labels.map((label, index) => {
         const button = document.createElement("button");
         button.className = "document";
         button.textContent = button.title = label;
         button.hidden = opened.has(index);
+        button.disabled = blocked.has(index);
         button.onclick = () => openDocument(index);
         row.insertBefore(button, hideButton);
         return button;
       });
-      if (saved?.opening || !window.openai?.setWidgetState) {
+      if (savedOffer?.opening || !window.openai?.setWidgetState) {
         // The previous view may have disappeared before the opener replied.
         row.hidden = true;
-        restoreId = nextId++;
-        send({id: restoreId, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
+        restoring = {id: nextId++};
+        if (savedOffer?.opening) {
+          restoring.timer = setTimeout(() => {
+            clearRestore();
+            row.hidden = false;
+            showTimeout();
+          }, timeoutMs);
+        }
+        send({id: restoring.id, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
       } else {
         row.hidden = buttons.every(button => button.hidden);
       }
     }
-    if (restoreId !== null && message.id === restoreId) {
-      restoreId = null;
+    if (restoring && message.id === restoring.id) {
+      clearRestore();
       const state = message.result?.structuredContent;
       if (state?.dismissed || (Array.isArray(state?.opened) && buttons.every((_, index) => state.opened.includes(index)))) {
         hideOffer();
         return;
+      }
+      if (state?.expired) {
+        buttons.forEach((button, index) => {
+          if (!button.hidden) {
+            blocked.add(index);
+            button.disabled = true;
+          }
+        });
+        showStatus(expiredText);
+        saveProgress(false);
       }
       if (Array.isArray(state?.opened)) {
         for (const index of state.opened) if (buttons[index]) buttons[index].hidden = true;
@@ -100,33 +158,40 @@
     }
     if (pending && message.id === pending.id) {
       const index = pending.index;
-      pending = null;
-      for (const button of [...buttons, hideButton]) button.disabled = false;
-      if (message.error || message.result?.isError || !message.result) {
-        statusText.textContent = "Súbor sa nepodarilo otvoriť. Vyžiadaj si novú ponuku.";
-        statusText.hidden = false;
+      const {error, result} = message;
+      if (!error && result?.isError && result.structuredContent?.retry === false) blocked.add(index);
+      releaseOpen();
+      if (error || result?.isError || !result) {
+        const text = !error && result?.content?.find(item => item.type === "text")?.text;
+        showStatus(text || openError);
         saveProgress(false);
-        buttons[index].focus();
+        if (buttons[index].disabled) focusNext(index);
+        else buttons[index].focus();
         return;
       }
       buttons[index].hidden = true;
-      const next = buttons.slice(index + 1).find(button => !button.hidden) ?? buttons.find(button => !button.hidden);
-      if (!next) {
+      if (buttons.every(button => button.hidden)) {
         hideOffer();
         return;
       }
       saveProgress(false);
-      next.focus();
+      focusNext(index);
     }
   });
   function openDocument(index) {
-    if (finished || pending || !offerId || buttons[index].hidden) return;
+    if (finished || pending || !offerId || buttons[index].hidden || buttons[index].disabled) return;
     const selection = buttons.length > 1 ? {index} : {};
     statusText.hidden = true;
-    pending = {id: nextId++, index};
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      releaseOpen();
+      showTimeout();
+      buttons[index].focus();
+    }, timeoutMs);
+    pending = {id, index, timer};
     saveProgress(true);
     for (const button of [...buttons, hideButton]) button.disabled = true;
-    send({id: pending.id, method: "tools/call", params: {name: "open_offer", arguments: {id: offerId, ...selection}}});
+    send({id, method: "tools/call", params: {name: "open_offer", arguments: {id: offerId, ...selection}}});
   }
   hideButton.onclick = hideOffer;
   new ResizeObserver(() => send({method: "ui/notifications/size-changed",
