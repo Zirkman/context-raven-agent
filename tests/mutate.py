@@ -88,9 +88,30 @@ MUTATIONS = {
         "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
         "Windows_NT) powershell.exe -File", "seen-hook-git-bash",
     ),
-    "seen-codex-readme-double": (
-        "auto-watch.sh", 'if CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 "$script_dir/watch.sh"',
-        'if "$script_dir/watch.sh"', "seen-codex-readme-agent-writes",
+    "seen-codex-hook-double": (
+        "plugins/context-raven/.codex-plugin/plugin.json", "SEEN_CLIENT=codex CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh",
+        "SEEN_CLIENT=codex sh", "seen-codex-hook-auto-blocking",
+    ),
+    "codex-hooks-undeclared": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '  "hooks": {\n    "hooks": {', '  "hooksX": {\n    "hooks": {',
+        "codex-manifest-hooks",
+    ),
+    "codex-hook-every-start": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks"',
+        '"hooks"', "codex-hook-startup-only",
+    ),
+    "codex-hook-no-client": (
+        "plugins/context-raven/.codex-plugin/plugin.json",
+        "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh \\\"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh",
+        "env sh \\\"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh", "seen-codex-hook-agent-writes",
+    ),
+    "codex-hook-async": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1"',
+        '--session-start >/dev/null 2>&1",\n              "async": true', "codex-hook-fields",
+    ),
+    "codex-hook-client-ignored": (
+        "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
+        "seen-codex-hook-agent-writes",
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',

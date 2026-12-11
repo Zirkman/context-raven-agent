@@ -869,38 +869,49 @@ rm "$config/auto-watch-diagnostic"
 printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger'
 
 (
-    readme_hook=$(python3 - "$repo/README.md" "$scripts" <<'PY'
-import json
-from pathlib import Path
-import re
-import sys
-
-readme, scripts = sys.argv[1:]
-snippet = re.search(r"```json\n(.*?)\n```", Path(readme).read_text(encoding="utf-8"), re.S)[1]
-command = json.loads(snippet)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-print(command.replace("/absolute/path/to/plugins/context-raven/skills/context-raven/scripts", scripts))
-PY
-    )
+    # Codex runs plugin hooks with PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT set and without
+    # CODEX_THREAD_ID (measured with codex-cli 0.170.0), so the commands must name the client.
+    codex_manifest="$repo/plugins/context-raven/.codex-plugin/plugin.json"
+    codex_hook() {
+        python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["hooks"]["SessionStart"][int(sys.argv[2])]["hooks"][0]["command"])' \
+            "$codex_manifest" "$1"
+    }
+    codex_auto_command=$(codex_hook 0 2>/dev/null) || fail 'codex-manifest-hooks'
+    codex_seen_command=$(codex_hook 1 2>/dev/null) || fail 'codex-manifest-hooks'
     export XDG_CONFIG_HOME="$work/codex-hook-config"
     codex_data="$work/codex-hook-data"
     mkdir "$codex_data"
     cp "$CONTEXT_RAVEN_MIRROR" "$codex_data/mirror.json"
     export CONTEXT_RAVEN_MIRROR="$codex_data/mirror.json"
     export RAVEN_TEST_SEEN_MOVE_LOG="$work/codex-hook-moves"
-    export CODEX_THREAD_ID=test
+    unset CODEX_THREAD_ID
+    export PLUGIN_ROOT="$repo/plugins/context-raven" CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven"
     mkdir "$work/codex-hook-project"
     git init -q "$work/codex-hook-project"
     cd "$work/codex-hook-project"
-    equal seen-codex-readme-handoff 'Sent the project folder to Context Raven.' "$(sh -c "$readme_hook")"
-    check_request seen-codex-readme-request "$work/codex-hook-project"
-    equal seen-codex-readme-agent-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
-    equal seen-codex-readme-activity-writes 1 "$(grep -c '/activity/.*\.json$' "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-hook-handoff 'Sent the project folder to Context Raven.' "$(sh -c "$codex_auto_command")"
+    check_request seen-codex-hook-request "$work/codex-hook-project"
+    [ ! -e "$codex_data/agents" ] || fail 'seen-codex-hook-auto-blocking'
+    equal seen-codex-hook-silent '' "$(sh -c "$codex_seen_command" 2>&1)"
+    equal seen-codex-hook-agent-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-hook-activity-writes 1 "$(grep -c '/activity/.*\.json$' "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    python3 - "$codex_data/agents/codex.json" "$codex_manifest" "$work/codex-hook-project" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+stamp = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+version = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["version"]
+assert stamp == dict(client="codex", pluginVersion=version, lastSeen=stamp.get("lastSeen"),
+                     projectRoot=sys.argv[3]), f"FAIL seen-codex-hook-stamp: {stamp!r}"
+PY
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
-    equal seen-codex-readme-opt-out '' "$(sh -c "$readme_hook")"
-    equal seen-codex-readme-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-hook-opt-out '' "$(sh -c "$codex_auto_command")"
+    sh -c "$codex_seen_command"
+    equal seen-codex-hook-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
 )
-printf '%s\n' 'PASS Codex README hook refreshes the agent and project activity once'
+printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity once'
 
 python3 "$fixtures/feedback_server.py" "$work/ready" "$work/requests" &
 server_pid=$!

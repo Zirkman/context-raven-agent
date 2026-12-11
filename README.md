@@ -121,28 +121,13 @@ The shell scripts round `lastSeen` down to whole seconds. When two writes race,
 the recorded time can go backwards by milliseconds. A nested agent, such as
 Claude Code started inside a Codex shell, may be recorded as Codex.
 
-This plugin ships without a Codex hook. On macOS, merge this `SessionStart` entry into
-`~/.codex/hooks.json`, replace the example path with the installed script's
-absolute path, then review and trust the hook in Codex with `/hooks`. This hook
-refreshes `agents/codex.json` once at startup, even when auto-watch is off.
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"/absolute/path/to/plugins/context-raven/skills/context-raven/scripts/auto-watch.sh\""
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
+They record `agents/codex.json` at session start, even when auto-watch is off, and run
+auto-watch at startup. Codex runs a plugin hook only after you review and trust it with
+`/hooks`, and needs a new review when a plugin update changes it. Until then Codex is
+recorded only when its agent runs a skill script. The hooks use `sh` and are tested on
+macOS; they are not written for Windows. If you added the `auto-watch.sh` hook to
+`~/.codex/hooks.json` by hand, remove it.
 
 ## Feedback privacy
 

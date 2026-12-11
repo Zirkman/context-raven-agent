@@ -390,8 +390,12 @@ raven_json() {
 }
 
 raven_seen_client() {
+    # Codex plugin hooks set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT but not CODEX_THREAD_ID,
+    # so the plugin's Codex hook names its client.
+    if [ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]; then
+        printf '%s\n' codex
     # PLUGIN_ROOT is shared by non-Claude plugin hosts. The hook uses the same veto.
-    if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
+    elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
         printf '%s\n' claude-code
     elif [ -n "${CODEX_THREAD_ID:-}" ]; then
         printf '%s\n' codex
