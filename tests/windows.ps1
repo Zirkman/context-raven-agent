@@ -498,6 +498,33 @@ try {
     Assert-Equal open-missing 2 $LASTEXITCODE
     Assert-Equal open-only-two-handoffs 2 $fixtureState.handoffs.Count
 
+    $inactiveData = Join-Path $work 'inactive-status'
+    [void] [IO.Directory]::CreateDirectory($inactiveData)
+    $env:CONTEXT_RAVEN_MIRROR = Join-Path $inactiveData 'mirror.json'
+    $olderFolder = (New-Item -ItemType Directory -Path "$work/missing-flag").FullName
+    @{
+        version = 1; inactive = $true; folders = @(
+            @{ path = $watched; inactive = $true }
+            @{ path = $sibling; inactive = $false }
+            @{ path = $olderFolder; metadata = @{ inactive = $true } }
+            @{ path = $special; inactive = 'true' }
+        )
+    } | ConvertTo-Json -Compress -Depth 4 | Set-Content -LiteralPath $env:CONTEXT_RAVEN_MIRROR -Encoding UTF8
+    Assert-Equal windows-status-inactive 'status=not-watched root=' ((& "$scripts/status.ps1" $watched)[0])
+    Assert-Equal windows-status-inside-inactive 'status=not-watched root=' ((& "$scripts/status.ps1" $inside)[0])
+    $handoffs = $fixtureState.handoffs.Count
+    foreach ($activeFolder in @($sibling, $olderFolder, $special)) {
+        Assert-Equal windows-status-active "status=watched root=$activeFolder" ((& "$scripts/status.ps1" $activeFolder)[0])
+        Assert-Equal windows-watch-active 'This folder is watched.' (& "$scripts/watch.ps1" $activeFolder)
+    }
+    Assert-Equal windows-watch-active-handoffs $handoffs $fixtureState.handoffs.Count
+    Assert-Equal windows-watch-active-requests $false ([IO.Directory]::Exists((Join-Path $inactiveData 'watch-requests')))
+    $inactiveStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    Assert-Equal windows-watch-inactive-handoff 'Sent the folder to Context Raven.' (& "$scripts/watch.ps1" $watched)
+    Assert-Equal windows-watch-inactive-link-count ($handoffs + 1) $fixtureState.handoffs.Count
+    Assert-WatchRequest $watched $inactiveStartedAt
+    'PASS inactive status and explicit watch handoff'
+
     $defaultData = Join-Path $env:APPDATA 'com.contextraven.desktop'
     [void] [IO.Directory]::CreateDirectory($defaultData)
     [IO.File]::Copy($savedMirror, (Join-Path $defaultData 'watched-folders.json'))

@@ -385,6 +385,38 @@ check_request watch-request "$special"
 equal watch-request-atomic staged "$(cat "$WATCH_RENAME_LOG" 2>/dev/null || :)"
 rm "$requests/"*.json "$OPENER_LOG"
 
+inactive_data="$work/inactive-status"
+mkdir "$inactive_data" "$work/later-inactive"
+check_inactive_status_and_watch() {
+    cat > "$CONTEXT_RAVEN_MIRROR" <<EOF
+{"version":1,"inactive":true,"folders":[
+  {"inactive": true,"path":"$work/a/b"},
+  {"path":"$work/a/bc","inactive":false},
+  {"path":"$work/unwatched","metadata":{"inactive":true}},
+  {"path":"$work/escaped-slash","inactive":"true"},
+  {"path":"$work/later-inactive","inactive":true}
+]}
+EOF
+    equal status-inactive 'status=not-watched root=' "$(status "$work/a/b")"
+    equal status-inactive-path-first 'status=not-watched root=' "$(status "$work/later-inactive")"
+    equal status-inside-inactive 'status=not-watched root=' "$(status "$work/a/b/child")"
+    for folder in a/bc unwatched escaped-slash; do
+        equal "status-active $folder" "status=watched root=$work/$folder" "$(status "$work/$folder")"
+        equal "watch-active $folder" 'This folder is watched.' "$("$scripts/watch.sh" "$work/$folder")"
+    done
+    [ ! -e "$OPENER_LOG" ] && [ ! -e "$inactive_data/watch-requests" ] || fail 'watch-active opened a link or wrote a request'
+    started_at=$(date +%s)
+    equal watch-inactive-handoff 'Sent the folder to Context Raven.' "$("$scripts/watch.sh" "$work/a/b")"
+    equal watch-inactive-opener open "$(first < "$OPENER_LOG")"
+    equal watch-inactive-link-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+    check_request watch-inactive-request "$work/a/b"
+}
+(
+    CONTEXT_RAVEN_MIRROR="$inactive_data/mirror.json" OPENER_LOG="$inactive_data/opener" \
+        WATCH_OPEN_LOG="$inactive_data/watch.jsonl" WATCH_RENAME_LOG="$inactive_data/rename" check_inactive_status_and_watch
+)
+printf '%s\n' 'PASS inactive status and explicit watch handoff'
+
 CONTEXT_RAVEN_MIRROR='' "$scripts/watch.sh" "$special" >/dev/null
 check_request watch-default-request "$special"
 rm "$default_requests/"*.json "$OPENER_LOG"
@@ -501,6 +533,12 @@ equal auto-temp '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" ru
 no_auto_handoff() {
     [ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] || fail "$1 opened a link or wrote a request"
 }
+auto_mirror_dir="$work/auto-inactive-mirror"
+mkdir "$auto_mirror_dir"
+cp "$inactive_data/mirror.json" "$auto_mirror_dir/mirror.json"
+equal auto-inactive-mirror '' "$(CONTEXT_RAVEN_MIRROR="$auto_mirror_dir/mirror.json" run_hook "$work/a/b")"
+no_auto_handoff auto-inactive-mirror
+[ ! -e "$auto_mirror_dir/watch-requests" ] && [ ! -e "$config/asked" ] || fail 'auto-inactive-mirror wrote a request or ledger'
 worktrees=$(mktemp -d "$repo/.context-raven-worktree.XXXXXXXX")
 git -C "$work/project" -c user.name='Test Fixture' -c user.email='test@example.invalid' \
     -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Worktree fixture'
@@ -576,9 +614,85 @@ equal auto-default 'Sent the project folder to Context Raven.' "$(cd "$work/proj
 [ ! -e "$work/agents/claude-code.json" ] || fail 'seen-auto-watch-nested-blocking'
 check_request auto-request "$work/project"
 equal auto-asked-file "$work/project" "$(cat "$config/asked")"
-equal auto-second '' "$(run_hook "$work/project")"
 [ ! -e "$config/no-auto-watch" ] || fail 'auto-fresh-repeat was opted out'
 equal auto-request-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+rm "$requests/"*.json "$OPENER_LOG"
+rmdir "$requests"
+
+# Use the existing ledger and the request/link observed by the same opener as a fresh handoff.
+inactive_list="${CONTEXT_RAVEN_MIRROR%/*}/inactive-removed.json"
+ledger_copy="$work/asked-before-inactive"
+list_copy="$work/inactive-before-handoff"
+cp "$config/asked" "$ledger_copy"
+ln -s "$work/project" "$work/inactive project alias"
+write_inactive_list() {
+    python3 - "$inactive_list" "$1" "${2:-0}" <<'PY'
+import json, sys
+from pathlib import Path
+
+data = json.dumps({"roots": [sys.argv[2]]}).encode()
+Path(sys.argv[1]).write_bytes(data.ljust(int(sys.argv[3])))
+PY
+}
+check_inactive_blocked() {
+    if output=$(run_hook "${2:-$work/project}" 2>&1); then
+        equal "$1-output" '' "$output"
+    else
+        fail "$1 exited $? with <$output>"
+    fi
+    no_auto_handoff "$1"
+    cmp -s "$config/asked" "$ledger_copy" || fail "$1 changed the ledger"
+}
+
+write_inactive_list "$work/project/child"
+check_inactive_blocked auto-inactive-not-listed
+[ ! -e "$config/no-auto-watch" ] || fail 'auto-fresh-repeat was opted out'
+rm "$inactive_list"
+check_inactive_blocked auto-inactive-missing
+printf '{"roots":["%s"], "truncated":' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-malformed
+printf '{"roots":["%s",]}' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-trailing-comma
+printf '{"roots":["%s",3]}' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-invalid-shape
+printf '{"roots":["%s"]}\000\n' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-invalid-nul
+printf '{"ro\\u0000ots":["%s"]}' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-invalid-key
+printf '{"roots":["%s"]}.\377' "$work/project" > "$inactive_list"
+check_inactive_blocked auto-inactive-invalid-utf8
+write_inactive_list "$work/project" 65537
+check_inactive_blocked auto-inactive-oversized
+write_inactive_list "$work/project"
+chmod 000 "$inactive_list"
+if [ ! -r "$inactive_list" ]; then check_inactive_blocked auto-inactive-unreadable; fi
+chmod 600 "$inactive_list"
+touch "$config/no-auto-watch"
+check_inactive_blocked auto-inactive-opt-out
+rm "$config/no-auto-watch"
+
+# Even when the linked checkout itself is recorded, it remains ineligible.
+printf '%s\n' "$worktrees/linked" >> "$config/asked"
+cp "$config/asked" "$ledger_copy"
+write_inactive_list "$worktrees/linked"
+check_inactive_blocked auto-inactive-linked "$worktrees/linked"
+
+write_inactive_list "$work/inactive project alias" 65536
+cp "$inactive_list" "$list_copy"
+output=$(run_hook "$work/project" 2>&1) || fail "auto-inactive-readd-exit: $? <$output>"
+equal auto-inactive-readd 'Sent the project folder to Context Raven.' "$output"
+check_request auto-inactive-readd-request "$work/project"
+equal auto-inactive-readd-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+cmp -s "$config/asked" "$ledger_copy" || fail 'auto-inactive-readd changed the ledger'
+cmp -s "$inactive_list" "$list_copy" || fail 'auto-inactive-readd changed the app list'
+rm "$requests/"*.json "$OPENER_LOG"
+rmdir "$requests"
+# Emulate the app clearing the entry after accepting the request.
+printf '{"roots":[]}\n' > "$inactive_list"
+check_inactive_blocked auto-inactive-consumed
+rm "$inactive_list"
+printf '%s\n' 'PASS inactive auto-watch list, canonical matching and precedence'
+
 # Diagnostic mode widens an enabled hook to temp folders and never enables it alone.
 git init -q "$work/diag"
 touch "$config/no-auto-watch" "$config/auto-watch-diagnostic"

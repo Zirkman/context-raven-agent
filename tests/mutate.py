@@ -98,6 +98,13 @@ MUTATIONS = {
     ),
     "encode-spaces": ("watch.sh", 'if (char ~ /^[A-Za-z0-9._~-]$/)', 'if (byte != 32)', "watch-url"),
     "status-no-separator": ("status.sh", 'prefix = root "/"', "prefix = root", "status-sibling"),
+    "status-ignore-inactive": (
+        "status.sh", "if (!inactive || auto_watch) consider(root)", "consider(root)", "status-inactive expected",
+    ),
+    "watch-ignore-inactive": (
+        "watch.sh", 'status=$(raven_status_main "$dir")',
+        'status=$(CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 raven_status_main "$dir")', "watch-inactive-handoff",
+    ),
     "status-no-unescape": (
         "status.sh", 'if (c == "u") {', r'if (c == "\"") { result = result "\\" c; continue } if (c == "u") {',
         "status-escaped-quote",
@@ -221,7 +228,19 @@ MUTATIONS = {
         'touch "$config/auto-watch" && rm -f "$config/no-auto-watch" # Enable auto-watch',
         'rm -f "$config/no-auto-watch" # Enable auto-watch', "auto-enable-before-migration",
     ),
-    "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-second"),
+    "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-inactive-not-listed-output"),
+    "auto-watch-inactive-mirror": (
+        "auto-watch.sh", 'status=$(CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 raven_status_main "$dir")',
+        'status=$(raven_status_main "$dir")', "auto-inactive-mirror expected",
+    ),
+    "auto-inactive-ignore-list": (
+        "auto-watch.sh", 'raven_inactive_removed "$dir" || exit 0; append=false',
+        'exit 0', "auto-inactive-readd expected",
+    ),
+    "auto-inactive-allow-unlisted": (
+        "auto-watch.sh", 'raven_inactive_removed "$dir" || exit 0; append=false',
+        'append=false', "auto-inactive-not-listed-output",
+    ),
     "auto-watch-temp": ("auto-watch.sh", '"$temp_root"/*) exit 0 ;;', '"$temp_root"/*) ;;', "auto-temp"),
     "auto-diagnostic-ignored": (
         "auto-watch.sh", 'if [ ! -f "$config/auto-watch-diagnostic" ]; then', "if true; then", "auto-temp-diagnostic",
@@ -493,6 +512,9 @@ WINDOWS_MUTATIONS = {
         "Windows_NT) powershell.exe -File", "windows-seen-hook-git-bash",
     ),
     "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
+    "windows-status-ignore-inactive": (
+        "status.ps1", " -and $inactive.Value) { continue }", " -and $false) { continue }", "windows-status-inactive:",
+    ),
     "windows-status-ignore-marker": (
         "status.ps1", "if (!$Cached -or !(Set-RavenAppMarker Present)) {", "if ($true) {", "windows-status-uses-marker-mtime",
     ),

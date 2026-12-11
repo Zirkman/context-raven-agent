@@ -262,6 +262,8 @@ function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
     foreach ($folder in $mirror.folders) {
         $root = $folder.path
         if ($root -isnot [string] -or $root -notmatch '^(?:[A-Za-z]:\\|\\\\)') { return $unknown }
+        $inactive = $folder.PSObject.Properties['inactive']
+        if ($inactive -and $inactive.Name -ceq 'inactive' -and $inactive.Value -is [bool] -and $inactive.Value) { continue }
         if ([string]::Equals($Directory, $root, $comparison)) { $exact = $root }
         $prefix = $root.TrimEnd('\') + '\'
         if ($Directory.StartsWith($prefix, $comparison) -and $root.Length -gt $inside.Length) { $inside = $root }

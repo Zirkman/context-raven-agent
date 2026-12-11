@@ -105,6 +105,7 @@ or later. The hook preserves previous opt-outs and skips linked Git worktrees,
 projects already in the app, and temp folders. Diagnostic mode includes temp
 folders. To turn auto-watch off, create the `no-auto-watch` marker described in the
 [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md#auto-watch-at-session-start).
+Auto-watch can re-add a folder that Context Raven removed for inactivity when you start a session there; a folder you removed yourself stays removed.
 
 With a plugin manifest present, each Claude Code session start (including resume,
 clear and compact) and each plugin script invocation updates
