@@ -221,7 +221,15 @@ MUTATIONS = {
         'touch "$config/auto-watch" && rm -f "$config/no-auto-watch" # Enable auto-watch',
         'rm -f "$config/no-auto-watch" # Enable auto-watch', "auto-enable-before-migration",
     ),
-    "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-second"),
+    "auto-no-asked": ("auto-watch.sh", 'if [ -e "$asked" ]; then', "if false; then", "auto-inactive-not-listed-output"),
+    "auto-inactive-ignore-list": (
+        "auto-watch.sh", 'raven_inactive_removed "$dir" || exit 0; append=false',
+        'exit 0', "auto-inactive-readd expected",
+    ),
+    "auto-inactive-allow-unlisted": (
+        "auto-watch.sh", 'raven_inactive_removed "$dir" || exit 0; append=false',
+        'append=false', "auto-inactive-not-listed-output",
+    ),
     "auto-watch-temp": ("auto-watch.sh", '"$temp_root"/*) exit 0 ;;', '"$temp_root"/*) ;;', "auto-temp"),
     "auto-diagnostic-ignored": (
         "auto-watch.sh", 'if [ ! -f "$config/auto-watch-diagnostic" ]; then', "if true; then", "auto-temp-diagnostic",

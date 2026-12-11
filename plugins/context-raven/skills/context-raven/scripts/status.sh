@@ -182,6 +182,10 @@ raven_json() {
                 if (invalid || !take(":")) return 0
                 child = ""
                 if (scope == "mirror" && (key == "version" || key == "folders")) child = key
+                if (scope == "inactive-removed") {
+                    if (string_has_nul || key != "roots" || seen[key]++) return 0
+                    child = "roots"
+                }
                 if (scope == "feedback" && (key == "success" || key == "message")) child = key
                 if (scope == "folder" && key == "path") { child = key; has_path = 1 }
                 if (scope == "installer-manifest" && key == "platforms") child = "platforms"
@@ -197,6 +201,7 @@ raven_json() {
         function array_value(scope, depth,    child) {
             if (take("]")) return 1
             child = scope == "folders" ? "folder" : ""
+            if (scope == "roots") child = "inactive-root"
             do {
                 if (!value(child, depth + 1)) return 0
                 if (take("]")) return 1
@@ -207,7 +212,7 @@ raven_json() {
             if (depth > 32) return 0
             whitespace()
             c = substr(json, pos, 1)
-            if (scope == "mirror" || scope == "folder" || scope == "feedback")
+            if (scope == "mirror" || scope == "folder" || scope == "feedback" || scope == "inactive-removed")
                 return take("{") && object_value(scope, depth)
             if (scope == "installer-manifest" || scope == "plugin-manifest" || scope == "platforms" || scope == "artifact")
                 return take("{") && object_value(scope, depth)
@@ -229,6 +234,14 @@ raven_json() {
             if (scope == "folders") {
                 if (!take("[") || !array_value(scope, depth)) return 0
                 has_folders = 1
+                return 1
+            }
+            if (scope == "roots") return take("[") && array_value(scope, depth)
+            if (scope == "inactive-root") {
+                s = string_value()
+                if (invalid || string_has_nul || substr(s, 1, 1) != "/") return 0
+                # The shell ledger cannot represent paths containing newlines.
+                if (index(s, "\n") == 0) roots = roots s "\n"
                 return 1
             }
             if (scope == "path" || scope == "message" || c == "\"") {
@@ -260,12 +273,20 @@ raven_json() {
             dir = ENVIRON["RAVEN_JSON_DIR"]
             mode = ENVIRON["RAVEN_JSON_MODE"]
             state = "not-watched"
+            if (mode == "inactive-removed") {
+                # The reader appends a completion marker so awk can count bytes even without a final newline.
+                bytes = length(json) - 2
+                if (bytes < 0 || bytes > 65536 || substr(json, bytes + 1, 1) != ".") exit 1
+                json = substr(json, 1, bytes)
+            }
             if (!value(mode, 0) || invalid) exit 1
             whitespace()
             if (pos <= length(json)) exit 1
             if (mode == "mirror") {
                 if (!has_version || !has_folders) exit 1
                 printf "status=%s root=%s\n", state, matched
+            } else if (mode == "inactive-removed") {
+                printf "%s", roots
             } else if (mode == "installer-manifest") {
                 if (!("artifact-url" in manifest) || !("artifact-sha256" in manifest) ||
                     !("artifact-size" in manifest) || !("artifact-version" in manifest)) exit 1

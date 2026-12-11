@@ -28,6 +28,25 @@ legacy_opt_out() {
     [ -f "$asked" ] && [ ! -f "$config/auto-watch" ] && [ ! -f "$migrated" ]
 }
 
+raven_inactive_removed() (
+    mirror=$(raven_mirror_path)
+    [ -n "$mirror" ] || exit 1
+    list="$(dirname -- "$mirror")/inactive-removed.json"
+    [ -f "$list" ] || exit 1
+    # Read at most one byte beyond the limit. Keep read and decode errors in the parser input.
+    roots=$({
+        { head -c 65537 "$list" || printf '\001'; } | LC_ALL=C iconv -f UTF-8 -t UTF-8 || printf '\001'
+        printf '.'
+    } | LC_ALL=C tr '\000' '\001' | raven_json inactive-removed) || exit 1
+    [ -n "$roots" ] || exit 1
+    while IFS= read -r candidate; do
+        [ "$(raven_dir "$candidate")" != "$1" ] || exit 0
+    done <<EOF
+$roots
+EOF
+    exit 1
+)
+
 if git_dir=$(git rev-parse --git-dir && printf '.'); then
     raven_git_dirs "${git_dir%"$raven_nl".}" || exit 0
     [ "$git_dir" = "$common_dir" ] || exit 0
@@ -68,13 +87,18 @@ case "$status" in 'status=not-watched '*) ;; *) exit 0 ;; esac
 
 # A second session can reach this point before the first app handoff.
 lock_asked
+append=true
 if [ -e "$asked" ]; then
     grep -F -x -q -e "$dir" "$asked"
-    [ "$?" -eq 1 ] || exit 0
+    case $? in
+        0) raven_inactive_removed "$dir" || exit 0; append=false ;;
+        1) ;;
+        *) exit 0 ;;
+    esac
 fi
 # Record the migration before creating a ledger under the new default.
 [ -f "$migrated" ] || (umask 077; touch "$migrated") || exit 0
-printf '%s\n' "$dir" >> "$asked" || exit 0
+if "$append"; then printf '%s\n' "$dir" >> "$asked" || exit 0; fi
 rmdir "$lock" || exit 0
 trap - 0 1 2 15
 
