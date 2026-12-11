@@ -54,7 +54,7 @@ MUTATIONS = {
         'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' unknown', "seen-codex",
     ),
     "seen-no-antigravity-client": (
-        "status.sh", "printf '%s\\n' antigravity", "printf '%s\\n' unknown", "seen-antigravity",
+        "status.sh", "plugins/*) printf '%s\\n' antigravity", "plugins/*) printf '%s\\n' unknown", "seen-antigravity",
     ),
     "seen-seconds": (
         "status.sh", "seen=$(date +%s)000", "seen=$(date +%s)", "seen-timestamp",
@@ -133,6 +133,51 @@ MUTATIONS = {
     "codex-hook-stderr": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null; exit 0',
         "seen-codex-hook-empty-root-output",
+    ),
+    "antigravity-hooks-undeclared": (
+        "plugins/context-raven/hooks.json", '"context-raven": {', '"context-ravenX": {', "antigravity-hooks-layout",
+    ),
+    "antigravity-hook-grouped": (
+        "plugins/context-raven/hooks.json", '"type": "command",\n        "timeout": 10,', '"matcher": "startup",\n        "type": "command",\n        "timeout": 10,',
+        "antigravity-hook-fields",
+    ),
+    "antigravity-hook-async": (
+        "plugins/context-raven/hooks.json", '"timeout": 10,', '"timeout": 10,\n        "async": true,', "antigravity-hook-fields",
+    ),
+    "antigravity-hook-default-timeout": ("plugins/context-raven/hooks.json", '        "timeout": 10,\n', "", "antigravity-hook-timeout"),
+    "antigravity-hook-slow-timeout": ("plugins/context-raven/hooks.json", '"timeout": 10,', '"timeout": 600,', "antigravity-hook-timeout"),
+    "antigravity-hook-no-client": ("plugins/context-raven/hooks.json", "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh", "env sh", "antigravity-hook-stamp"),
+    "antigravity-hook-client-ignored": (
+        "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
+        "antigravity-hook-stamp",
+    ),
+    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", ">/dev/null 2>&1; echo", "; echo", "antigravity-hook-stdout"),
+    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
+    "antigravity-hook-no-input-flag": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input", "auto-watch.sh", "antigravity-hook-request"),
+    "antigravity-hook-stays-in-plugin": (
+        "auto-watch.sh", '&& cd -- "$project" || cd /', '&& : || cd /', "antigravity-hook-request",
+    ),
+    "antigravity-hook-bad-input-stays-in-plugin": (
+        "auto-watch.sh", '&& cd -- "$project" || cd /', '&& cd -- "$project" || :', "antigravity-hook-bad-input-stamp",
+    ),
+    "antigravity-hook-workspace-first": (
+        "status.sh", 'if (hook_cwd == "") hook_cwd = hook_workspace', 'if (hook_workspace != "") hook_cwd = hook_workspace',
+        "antigravity-hook-request",
+    ),
+    "antigravity-hook-no-workspace-fallback": (
+        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "antigravity-hook-workspace-fallback",
+    ),
+    "antigravity-hook-relative-cwd": (
+        "status.sh", 'if (!string_has_nul && substr(s, 1, 1) == "/" && index(s, "\\n") == 0) {',
+        'if (!string_has_nul && index(s, "\\n") == 0) {', "antigravity-hook-workspace-fallback",
+    ),
+    "antigravity-hook-duplicate-cwd": (
+        "status.sh", '                    if (hook_seen[key]++) return 0\n                    child = key == "cwd"', '                    child = key == "cwd"',
+        "antigravity-hook-bad-input-stamp",
+    ),
+    "antigravity-manifest-version": (
+        "plugins/context-raven/.antigravity-plugin/plugin.json", f'"version": "{CURRENT_VERSION}"', '"version": "99.99.99"',
+        "antigravity-hook-stamp",
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',

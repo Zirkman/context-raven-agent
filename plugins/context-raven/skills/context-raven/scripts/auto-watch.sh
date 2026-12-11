@@ -4,6 +4,11 @@ exec 2>/dev/null
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+if [ "${1-}" = --hook-input ]; then
+    # Antigravity runs a plugin hook in the plugin's own folder and sends the session's working
+    # folder as JSON on stdin. Leave the plugin folder before anything reads the project.
+    project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -- "$project" || cd /
+fi
 # The SessionStart stamp runs in its own hook command (async in Claude Code).
 [ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || raven_write_seen "$script_dir" >/dev/null 2>&1 || :
 
