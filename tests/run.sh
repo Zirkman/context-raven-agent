@@ -69,6 +69,12 @@ case "${4-}" in
         fi
         [ "${RAVEN_TEST_REQUEST_MOVE_FAIL:-}" != 1 ] || exit 1
         ;;
+    */open-preferences.json)
+        if [ -f "$3" ] && [ "${3%/*}" = "${4%/*}" ] && [ "$3" != "$4" ]; then
+            printf '%s\n' staged >> "$PREFERENCES_RENAME_LOG"
+        fi
+        [ "${RAVEN_TEST_PREFS_MOVE_FAIL:-}" != 1 ] || exit 1
+        ;;
 esac
 exec /bin/mv "$@"
 STUB
@@ -93,6 +99,162 @@ esac
 STUB
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
+
+(
+    config="$work/preferences config"
+    mkdir "$config"
+    export CONTEXT_RAVEN_MIRROR="$config/app-mirror.json"
+    export PREFERENCES_RENAME_LOG="$work/preferences-renames"
+    preferences="$config/open-preferences.json"
+    command="$scripts/open-preferences.sh"
+    all_on=$(printf '%s\n' 'html on' 'images on' 'video-audio on' 'yaml-json on')
+    images_off=$(printf '%s\n' 'html on' 'images off' 'video-audio on' 'yaml-json on')
+
+    before=$(ls -a "$config")
+    code=0
+    result=$("$command" images off 2>&1) || code=$?
+    equal preferences-no-mirror-exit 1 "$code"
+    contains preferences-no-mirror-message 'Start Context Raven' "$result"
+    equal preferences-no-mirror-no-write "$before" "$(ls -a "$config")"
+    printf '%s\n' '{"version":1,"folders":[],"opens":["png"]}' > "$CONTEXT_RAVEN_MIRROR"
+    before=$(ls -a "$config")
+    code=0
+    result=$("$command" images off 2>&1) || code=$?
+    equal preferences-legacy-exit 1 "$code"
+    contains preferences-legacy-message 'Update or start Context Raven' "$result"
+    equal preferences-legacy-no-write "$before" "$(ls -a "$config")"
+    printf '%s\n' '{"version":1,"opens":["md"],"kinds":{}}' > "$CONTEXT_RAVEN_MIRROR"
+    code=0
+    result=$("$command" html off 2>&1) || code=$?
+    equal preferences-empty-kinds-exit 1 "$code"
+    equal preferences-empty-kinds-message 'Update or start Context Raven to make the file-opening settings available.' "$result"
+    equal preferences-empty-kinds-no-write "$before" "$(ls -a "$config")"
+    sed -n '2,$p' "$repo/plugins/context-raven/tests/open-mirror.ts" |
+        sed '1s/^[^`]*`//; $s/`$//' > "$CONTEXT_RAVEN_MIRROR"
+    equal preferences-missing "$all_on" "$("$command")"
+    [ ! -e "$preferences" ] || fail preferences-list-no-write
+    printf '%s\n' '{"version":1,"off":["images"],}' > "$preferences"
+    equal preferences-malformed "$all_on" "$("$command")"
+    printf '%s\n' '{"version":2,"off":["images"]}' > "$preferences"
+    equal preferences-version "$all_on" "$("$command")"
+    printf '%s\n' '{"version":1,"off":["images",42]}' > "$preferences"
+    equal preferences-malformed-off "$all_on" "$("$command")"
+
+    check_refused_update() {
+        cp "$preferences" "$work/preferences-refused"
+        before=$(ls -a "$config")
+        code=0
+        result=$("$command" html off 2>&1) || code=$?
+        equal "preferences-$1-update-exit" 1 "$code"
+        equal "preferences-$1-update-message" "$2" "$result"
+        cmp -s "$work/preferences-refused" "$preferences" || fail "preferences-$1-update-keeps-bytes"
+        equal "preferences-$1-update-no-stage" "$before" "$(ls -a "$config")"
+    }
+
+    printf '%s\n' '{"version":2,"off":["images","future"],"extra":1}' > "$preferences"
+    check_refused_update version 'Update the Context Raven plugin to change file-opening settings.'
+    python3 -c 'import json; d=0
+for _ in range(40): d=[d]
+print(json.dumps({"version":1,"off":["images","future"],"extra":d}))' > "$preferences"
+    check_refused_update unreadable "Could not read file-opening settings. Remove $preferences to reset them."
+
+    check_duplicate_preferences() {
+        printf '%s\n' "$2" > "$preferences"
+        check_refused_update "$1" "Could not read file-opening settings. Remove $preferences to reset them."
+        equal "preferences-$1-list" "$all_on" "$("$command")"
+    }
+
+    check_duplicate_preferences duplicate-off '{"version":1,"off":["future"],"off":["images"]}'
+    check_duplicate_preferences duplicate-off-null '{"version":1,"off":["images","future"],"off":null}'
+    check_duplicate_preferences duplicate-version '{"version":2,"version":1,"off":["images"]}'
+    check_duplicate_preferences duplicate-escaped-off '{"version":1,"off":["images"],"o\u0066f":[]}'
+    check_duplicate_preferences duplicate-escaped-version '{"version":1,"versi\u006fn":2,"off":["images"]}'
+    printf '%s\n' '{"version":1,"off":["images"],"extra":[{"off":null,"version":2},"off"],"note":"version"}' > "$preferences"
+    equal preferences-ignore-nested-keys "$images_off" "$("$command")"
+
+    printf '%s\n' '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}' > "$preferences"
+    cp "$preferences" "$work/preferences-before"
+    for kind in fonts "../images" "images
+fonts"; do
+        code=0
+        result=$("$command" "$kind" off 2>&1) || code=$?
+        equal preferences-unknown-exit 2 "$code"
+        contains preferences-valid-kinds 'Valid kinds:' "$result"
+        contains preferences-valid-kinds yaml-json "$result"
+    done
+    code=0
+    result=$("$command" images maybe 2>&1) || code=$?
+    equal preferences-invalid-state 2 "$code"
+    code=0
+    result=$("$command" images 2>&1) || code=$?
+    equal preferences-arity 2 "$code"
+    code=0
+    result=$("$command" images off extra 2>&1) || code=$?
+    equal preferences-arity 2 "$code"
+    cmp -s "$work/preferences-before" "$preferences" || fail preferences-invalid-no-write
+    equal preferences-off-result "$images_off" "$("$command" images off)"
+    equal preferences-off-persisted "$images_off" "$("$command")"
+    python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p == {"version":1,"off":["future kind\n\"\\","images\0","images"]}, "FAIL preferences-preserve-unknown"' "$preferences"
+    equal preferences-staged staged "$(cat "$PREFERENCES_RENAME_LOG")"
+    equal preferences-off-idempotent "$images_off" "$("$command" images off)"
+    python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["off"].count("images") == 1, "FAIL preferences-no-duplicate"' "$preferences"
+    cp "$preferences" "$work/preferences-before-failure"
+    before=$(ls -a "$config")
+    code=0
+    result=$(RAVEN_TEST_PREFS_MOVE_FAIL=1 "$command" images on 2>&1) || code=$?
+    equal preferences-rename-failure 1 "$code"
+    contains preferences-rename-message 'Could not save' "$result"
+    cmp -s "$work/preferences-before-failure" "$preferences" || fail preferences-failed-write-keeps-prior
+    equal preferences-failed-write-cleans-stage "$before" "$(ls -a "$config")"
+    equal preferences-on-result "$all_on" "$("$command" images on)"
+    equal preferences-on-persisted "$all_on" "$("$command")"
+    python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["off"] == ["future kind\n\"\\","images\0"], "FAIL preferences-on-preserves-unknown"' "$preferences"
+    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["kinds"]["future kind"]=["ext"]; json.dump(d,open(p,"w"))' "$CONTEXT_RAVEN_MIRROR"
+    equal preferences-mirror-defined-kind "$(printf '%s\n' "$all_on" 'future kind off')" "$("$command" 'future kind' off)"
+    equal preferences-only-config-files "$(printf '%s\n' . .. app-mirror.json open-preferences.json)" "$(ls -a "$config")"
+
+    if [ "$(id -u)" -ne 0 ]; then (
+        cp "$preferences" "$work/preferences-before-readonly"
+        before=$(ls -a "$config")
+        trap 'chmod u+w "$config"' 0
+        chmod a-w "$config"
+        code=0
+        result=$("$command" images off 2>&1) || code=$?
+        equal preferences-readonly-exit 1 "$code"
+        equal preferences-readonly-message 'Could not save file-opening settings.' "$result"
+        cmp -s "$work/preferences-before-readonly" "$preferences" || fail preferences-readonly-keeps-bytes
+        equal preferences-readonly-no-stage "$before" "$(ls -a "$config")"
+    ); else
+        printf '%s\n' 'SKIP read-only preferences directory (root can write)'
+    fi
+
+    mv "$preferences" "$work/preferences-before-directory"
+    # Create a real directory at the destination after the staged file has been created.
+    # An unguarded mv would put the staged file inside it and report success.
+    cat > "$work/bin/mktemp" <<'STUB'
+#!/bin/sh
+staged=$(command -p mktemp "$@") || exit 1
+if [ -n "${RAVEN_TEST_PREFS_DIRECTORY:-}" ]; then
+    mkdir "$RAVEN_TEST_PREFS_DIRECTORY" || exit 1
+fi
+printf '%s\n' "$staged"
+STUB
+    chmod +x "$work/bin/mktemp"
+    code=0
+    result=$(RAVEN_TEST_PREFS_DIRECTORY="$preferences" "$command" images off 2>&1) || code=$?
+    equal preferences-directory-exit 1 "$code"
+    equal preferences-directory-message 'Could not save file-opening settings.' "$result"
+    equal preferences-directory-empty "$(printf '%s\n' . ..)" "$(ls -a "$preferences")"
+    equal preferences-directory-no-stage "$(printf '%s\n' . .. app-mirror.json open-preferences.json)" "$(ls -a "$config")"
+    code=0
+    result=$("$command" images off 2>&1) || code=$?
+    equal preferences-existing-directory-exit 1 "$code"
+    equal preferences-existing-directory-message "Could not read file-opening settings. Remove $preferences to reset them." "$result"
+    rmdir "$preferences"
+    equal preferences-first-update "$(printf '%s\n' "$images_off" 'future kind on')" "$("$command" images off)"
+    equal preferences-first-persisted "$(printf '%s\n' "$images_off" 'future kind on')" "$("$command")"
+    printf '%s\n' 'PASS file-opening preferences on disk'
+)
 
 hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' \
     "$repo/plugins/context-raven/hooks/hooks.json")
@@ -258,6 +420,8 @@ Use an existing directory with a single-line path.' "$output"
     check_seen seen-antigravity "$agents/antigravity.json" antigravity "$agy/plugin.json" "$project" "$before"
 
     for script in "$scripts"/*.sh; do
+        # Preferences have their own check that the config contains only the mirror and preference file.
+        [ "${script##*/}" != open-preferences.sh ] || continue
         rm -f "$agents/unknown.json"
         before=$(milliseconds)
         code=0
@@ -279,7 +443,7 @@ Use an existing directory with a single-line path.' "$output"
     CONTEXT_RAVEN_MIRROR='' "$scripts/status.sh" --help >/dev/null
     check_seen seen-default-mirror "$HOME/Library/Application Support/com.contextraven.desktop/agents/unknown.json" \
         unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
-    printf '%s\n' 'PASS seen stamps through the Claude hook, every shell script and the main Git worktree'
+    printf '%s\n' 'PASS seen stamps through the Claude hook, activity-writing scripts and the main Git worktree'
 )
 
 for script in "$scripts"/*.sh; do

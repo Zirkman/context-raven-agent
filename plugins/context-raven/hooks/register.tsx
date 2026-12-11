@@ -3,8 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Offered, RowTexts } from '../types'
 
-/** File extensions the app advertises in its watched-folders mirror since version 0.1.15. */
-export type Mirror = { opens?: string[] }
+/** File extensions and switchable kinds advertised in the app's watched-folders mirror. */
+export type Mirror = { opens?: string[]; kinds?: Record<string, string[]> }
 
 const OFFER_TOOL = 'mcp__context-raven__offer'
 const OWN_TOOLS = [OFFER_TOOL]
@@ -27,7 +27,7 @@ const files = atom({ plugin: 'context-raven', key: 'files' } as const, [] as Off
 // The row's own texts the agent gave with its last offer, in the language it speaks with the user.
 const spoken = atom({ plugin: 'context-raven', key: 'spoken' } as const, {} as RowTexts)
 const OFFER_DESCRIPTION = [
-  'Offers files and local web pages the user should look at in a row above the prompt; one click opens a file in Context Raven (the formats it shows) or its default app, and a page in the default browser.',
+  'Offers files and local web pages the user should look at in a row above the prompt. One click opens Markdown in Context Raven, other files in Context Raven or the system default app according to supported formats and Where files open settings, and pages in the default browser.',
   'Use it right after you create or change a file the user needs to see to decide or review: a mock, a report, a draft, a file the user asked you to make. Do not open such a file yourself, and do not offer source code you only edited along the way.',
   `When you have started a local development server, or want to show a page it serves, offer the page instead of opening a browser yourself: give \`url\` in place of \`path\`, an http or https address on localhost, 127.0.0.1, [::1], *.localhost or *.test (for example http://localhost:5173/settings). Any other address is refused. Offer only the page you want the user to look at now: one call takes at most ${MAX_PAGES} pages, and the row keeps the newest ${MAX_PAGES} pages (a newer one pushes the oldest page out). The row holds at most ${MAX_FILES} entries in all, so offer only what the user needs to see.`,
   'Give each file an absolute path (or each page a url) and a label: what the file is, in 1 to 4 words, never the file name. Give two entries different labels. Write the labels, `heading` and `hide` in the language you use with the user (English: "Mock", "Updated specification", heading "View:", hide "Hide"; Slovak: "Mock", "Upravená špecifikácia", heading "Skontroluj:", hide "Skryť"). For English, omit heading and hide to use View: and Hide; otherwise give those texts in the user\'s language. Give different heading or hide text in the offer when requested. Offering a file or page already in the row replaces its label and moves it to the end. Then mention the file by path in your reply as usual.',
@@ -161,7 +161,7 @@ export const labelsFor = (list: Offered[]) =>
     return `${one.label} ${list.slice(0, at + 1).filter(other => other.label === one.label).length}`
   })
 
-const isDocument = (path: string) => /\.(md|markdown|html?)$/i.test(path)
+const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path)
 const extensionOf = (path: string) => /\.([^./\\]+)$/.exec(baseName(path))?.[1]?.toLowerCase()
 
 /** The system's own opener: the default app for a file, the default browser for an address. */
@@ -171,10 +171,9 @@ const systemOpen = (platform: string, argument: string) =>
 /**
  * Arguments are passed separately to the OS, including the file path. `viaRaven` says Context
  * Raven should open the file, by `real`, its canonical path; the system opener gets `path`, as
- * offered. By default only Markdown and HTML documents go to Context Raven, which opens them
- * wherever they lie (see `opensInRaven` for the rest).
+ * offered. The caller supplies the routing decision from `opensInRaven`.
  */
-export const openCommands = (path: string, platform: string, root: string, viaRaven = isDocument(path), real = path): { preferred: string[]; fallback?: string[] } => {
+export const openCommands = (path: string, platform: string, root: string, viaRaven: boolean, real = path): { preferred: string[]; fallback?: string[] } => {
   const fallback = systemOpen(platform, path)
   if (!viaRaven) return { preferred: fallback }
   // Context Raven is handed the path the decision was made on, where the file really is.
@@ -202,7 +201,7 @@ export const mirrorLocation = (platform: string, env: { override?: string; home?
   return undefined
 }
 
-/** Reads the optional `opens` list from a version-1 mirror independently of its folder entries. */
+/** Reads routing fields from a version-1 mirror independently of its folder entries. */
 export const parseMirror = (text: string): Mirror | undefined => {
   let json: unknown
   try {
@@ -210,26 +209,37 @@ export const parseMirror = (text: string): Mirror | undefined => {
   } catch {
     return undefined
   }
-  const mirror = json as { version?: unknown; opens?: unknown }
+  const mirror = json as { version?: unknown; opens?: unknown; kinds?: unknown }
   if (typeof json !== 'object' || json === null || mirror.version !== 1) return undefined
-  if (!Array.isArray(mirror.opens)) return {}
+  const parsed: Mirror = {}
+  if (Array.isArray(mirror.opens)) {
+    parsed.opens = mirror.opens.filter((one): one is string => typeof one === 'string').map(one => one.toLowerCase())
+  }
+  if (typeof mirror.kinds === 'object' && mirror.kinds !== null && !Array.isArray(mirror.kinds)) {
+    const kinds = Object.entries(mirror.kinds)
+    if (kinds.length > 0 && kinds.every(([, extensions]) => Array.isArray(extensions) && extensions.every(ext => typeof ext === 'string'))) {
+      parsed.kinds = Object.fromEntries(kinds.map(([id, extensions]) => [id, extensions.map((ext: string) => ext.toLowerCase())]))
+    }
+  }
 
-  return { opens: mirror.opens.filter((one): one is string => typeof one === 'string').map(one => one.toLowerCase()) }
+  return parsed
 }
 
 /** A canonical path as the app spells it: on Windows without the long-path prefix (`\\?\UNC\srv\share` is `\\srv\share`, `\\?\C:\` is `C:\`). */
 export const plainPath = (path: string, platform: string) =>
   platform === 'windows' ? path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '') : path
 
-/** Documents always go to Context Raven. For other files, use the app's advertised extensions. */
-export const opensInRaven = (path: string, mirror: Mirror | undefined) => {
-  if (isDocument(path)) return true
+/** Markdown always goes to Context Raven. HTML is unconditional only on apps without kinds. */
+export const opensInRaven = (path: string, mirror: Mirror | undefined, off: string[] = []) => {
+  if (isMarkdown(path)) return true
   const extension = extensionOf(path)
+  if (!mirror?.kinds && /\.html?$/i.test(path)) return true
+  if (extension && mirror?.kinds &&
+      Object.entries(mirror.kinds).some(([id, extensions]) => off.includes(id) && extensions.includes(extension))) return false
   return extension !== undefined && (mirror?.opens?.includes(extension) ?? false)
 }
 
-/** The mirror as the app last wrote it, or undefined where it cannot be read: the file is missing, or the environment will not say where it is. */
-const readMirror = async ($: EngineInterface, platform: string): Promise<Mirror | undefined> => {
+const readMirror = async ($: EngineInterface, platform: string): Promise<{ mirror?: Mirror; location?: string }> => {
   try {
     const location = mirrorLocation(platform, {
       override: await $.env.get('CONTEXT_RAVEN_MIRROR'),
@@ -237,18 +247,33 @@ const readMirror = async ($: EngineInterface, platform: string): Promise<Mirror 
       appData: await $.env.get('APPDATA'),
     })
 
-    return location ? parseMirror(await $.fs.read(location)) : undefined
+    return location ? { location, mirror: parseMirror(await $.fs.read(location)) } : {}
   } catch {
-    return undefined
+    return {}
   }
 }
 
-/** Who opens the file: a document goes to Context Raven without reading anything; another file only by what the app's mirror says. `real` is the canonical path, and the one judged. */
-const routeToRaven = async ($: EngineInterface, real: string, platform: string) => {
-  if (isDocument(real)) return true
-  if (platform !== 'macos' && platform !== 'windows') return false
+const readOff = async ($: EngineInterface, location: string, platform: string): Promise<string[]> => {
+  const separator = Math.max(location.lastIndexOf('/'), platform === 'windows' ? location.lastIndexOf('\\') : -1)
+  const file = location.slice(0, separator + 1) + 'open-preferences.json'
+  try {
+    const preferences = JSON.parse(await $.fs.read(file))
+    if (preferences?.version === 1 && Array.isArray(preferences.off) && preferences.off.every((id: unknown) => typeof id === 'string')) {
+      return preferences.off
+    }
+  } catch {
+    // Missing or unreadable preferences leave every kind on.
+  }
+  return []
+}
 
-  return opensInRaven(real, await readMirror($, platform))
+/** Re-read the app's settings at each click. Judge the canonical path. */
+const routeToRaven = async ($: EngineInterface, real: string, platform: string) => {
+  if (isMarkdown(real) || (platform !== 'macos' && platform !== 'windows')) return opensInRaven(real, undefined)
+  const { mirror, location } = await readMirror($, platform)
+  const off = mirror?.kinds && location ? await readOff($, location, platform) : []
+
+  return opensInRaven(real, mirror, off)
 }
 
 const openFile = async ($: EngineInterface, path: string) => {

@@ -3,8 +3,7 @@
 // that does not exist) may appear. They drive the real hooks (offer → band → press).
 // Also: a page on a local development server must reach the row only from an address on this
 // machine or a name reserved for local development (those go wherever the hosts file or DNS points
-// them), and open in the browser; and a file other than a document must open in Context Raven
-// when its extension appears in the app's list of openable formats (the mirror).
+// them), and open in the browser. Files follow the app's supported formats and per-kind settings.
 // Not tested here (checked by hand in a real session): how a live terminal paints the row, and
 // that macOS really brings Context Raven up.
 
@@ -14,6 +13,7 @@ import type { On } from 'claude-code'
 import {
   addOffered, labelsFor, MAX_FILES, MAX_LABEL, MAX_PAGES, MAX_ROW_TEXT, mirrorLocation, openCommands, opensInRaven, parseLocalUrl, parseMirror, parseOffer, plainPath, rowTexts, urlCommand,
 } from '../hooks/register'
+import { MIRROR_KINDS } from './open-mirror'
 
 const OFFER = 'mcp__context-raven__offer'
 const BAND = {
@@ -32,10 +32,14 @@ const SHOT = '/r/docs/review/shot.png'
 const MIRROR_OPENS = '{"version":1,"updatedAt":"2026-12-10T10:00:00.000Z","folders":[{"name":"docs","path":"/r/docs"},{"name":"Shared","path":"/r/shared","addedBy":"link"}],"opens":["html","md","png","mp4"]}'
 const MIRROR_OLD = '{"version":1,"updatedAt":"2026-12-10T10:00:00.000Z","folders":[{"name":"docs","path":"/r/docs"},{"name":"Shared","path":"/r/shared","addedBy":"link"}]}'
 const MAC_MIRROR = '/Users/ann/Library/Application Support/com.contextraven.desktop/watched-folders.json'
+const MAC_PREFERENCES = '/Users/ann/Library/Application Support/com.contextraven.desktop/open-preferences.json'
+const preferences = (...off: string[]) => JSON.stringify({ version: 1, off })
 
 type Setup = {
   /** The text of the mirror at the location the app writes it for this platform (or at CONTEXT_RAVEN_MIRROR); none: the file is absent. */
   mirror?: string
+  preferences?: string
+  preferencesAt?: string
   platform?: string
   env?: Record<string, string>
   /** Where a path leads once links are followed. */
@@ -69,6 +73,7 @@ function world(on: On, existing: string[] = [MOCK, REPORT, SHOT], failRaven = fa
   on('fs.read', ($, e) => {
     const path = plain((e as { path: string }).path)
     reads.push(path)
+    if (path === (setup.preferencesAt ?? MAC_PREFERENCES) && setup.preferences !== undefined) return { value: setup.preferences } as never
     if (path !== mirrorAt || setup.mirror === undefined) throw new Error(`ENOENT: ${path}`)
     return { value: setup.mirror } as never
   })
@@ -449,17 +454,72 @@ describe('which app opens a file', () => {
     })
   }
 
-  test('Markdown and HTML open in Context Raven wherever they lie', async ($, on) => {
+  test('a legacy mirror ignores all off settings and keeps Markdown, HTML and listed media in Context Raven', async ($, on) => {
     const OUT_MD = '/elsewhere/notes.markdown'
     const OUT_HTML = '/elsewhere/view.htm'
-    const w = world(on, [...ALL, OUT_MD, OUT_HTML], false, [], { mirror: MIRROR_OPENS })
+    const w = world(on, [...ALL, OUT_MD, OUT_HTML], false, [], {
+      mirror: MIRROR_OPENS, preferences: preferences('html', 'images', 'video-audio', 'yaml-json'),
+    })
     await start($)
-    await offer($, [item(OUT_MD, 'Notes'), item(OUT_HTML, 'Page')])
+    await offer($, [item(OUT_MD, 'Notes'), item(OUT_HTML, 'Page'), S])
     const ui = await band($)
     await ui.press({ key: 'file:' + OUT_MD })
     await ui.press({ key: 'file:' + OUT_HTML })
-    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUT_MD), MAC_OPEN_RAVEN(OUT_HTML)])
+    await ui.press({ key: 'file:' + SHOT })
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(OUT_MD), MAC_OPEN_RAVEN(OUT_HTML), MAC_OPEN_RAVEN(SHOT)])
+    expect(w.reads).toEqual([MAC_MIRROR, MAC_MIRROR])
+  })
+
+  test('the click reads the current preference beside the overridden mirror', async ($, on) => {
+    const setup: Setup = {
+      mirror: MIRROR_KINDS,
+      env: { CONTEXT_RAVEN_MIRROR: '/tmp/view-settings/custom-mirror.json' },
+      preferencesAt: '/tmp/view-settings/open-preferences.json',
+    }
+    const w = world(on, ALL, false, [], setup)
+    await start($)
+    await offer($, [S])
+    const ui = await band($)
     expect(w.reads).toEqual([])
+    setup.preferences = preferences('images')
+    await ui.press({ key: 'file:' + SHOT })
+    expect(w.runs).toEqual([['open', SHOT]])
+    expect(w.reads).toEqual(['/tmp/view-settings/custom-mirror.json', '/tmp/view-settings/open-preferences.json'])
+  })
+
+  const routing: [string, string | undefined, string[], string[]][] = [
+    ['missing preferences keep images on', undefined, [SHOT], [SHOT]],
+    ['malformed preferences keep images on', '{"version":1,"off":["images"],}', [SHOT], [SHOT]],
+    ['another preference version keeps images on', '{"version":2,"off":["images"]}', [SHOT], [SHOT]],
+    ['a malformed off array keeps images on', '{"version":1,"off":["images",42]}', [SHOT], [SHOT]],
+    ['an unknown off id leaves all kinds on', preferences('future-kind'), [SHOT, MOCK], [SHOT, MOCK]],
+    ['HTML follows its switch and Markdown stays in Context Raven', preferences('html'), [MOCK, REPORT], [REPORT]],
+    ['audio and YAML follow the app kind mapping', preferences('video-audio', 'yaml-json'), ['/r/clip.WAV', '/r/config.yml', SHOT], [SHOT]],
+    ['enabled YAML and JSON go to Context Raven', preferences(), ['/r/config.yaml', '/r/config.json'], ['/r/config.yaml', '/r/config.json']],
+  ]
+  for (const [claim, saved, paths, ravenPaths] of routing) {
+    test(claim, async ($, on) => {
+      const w = world(on, paths, false, [], { mirror: MIRROR_KINDS, preferences: saved })
+      await start($)
+      await offer($, paths.map(path => item(path, path)))
+      const ui = await band($)
+      for (const path of paths) await ui.press({ key: 'file:' + path })
+      expect(w.runs).toEqual(paths.map(path => ravenPaths.includes(path) ? MAC_OPEN_RAVEN(path) : ['open', path]))
+    })
+  }
+
+  test('HTML with kinds still needs to be in the advertised opens list', async ($, on) => {
+    const mirror = JSON.stringify({ ...JSON.parse(MIRROR_KINDS), opens: ['md'] })
+    const w = world(on, ALL, false, [], { mirror })
+    await press($, MOCK)
+    expect(w.runs).toEqual([['open', MOCK]])
+  })
+
+  test('an empty kinds map keeps legacy HTML routing', async ($, on) => {
+    const mirror = '{"version":1,"opens":["md"],"kinds":{}}'
+    const w = world(on, ALL, false, [], { mirror, preferences: preferences('html') })
+    await press($, MOCK)
+    expect(w.runs).toEqual([MAC_OPEN_RAVEN(MOCK)])
   })
 
   test('a link to media is judged by the real extension and opened by the real path', async ($, on) => {
@@ -499,20 +559,23 @@ describe('which app opens a file', () => {
     expect(w.runs).toEqual([MAC_OPEN_RAVEN(SHOT)])
   })
 
-  test('on Windows the mirror is under %APPDATA%, and the listed extension opens anywhere', async ($, on) => {
+  test('on Windows APPDATA provides both files and each click uses the current preference', async ($, on) => {
     const FILE = 'C:\\Users\\ann\\proj\\Shots\\Shot.PNG'
     const OTHER = 'C:\\Users\\ann\\proj2\\x.png'
-    const mirror = '{"version":1,"folders":[{"name":"proj","path":"c:\\\\users\\\\ann\\\\PROJ"}],"opens":["png"]}'
-    const w = world(on, [FILE, OTHER], false, [], { platform: 'windows', mirror })
+    const preferencesAt = 'C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\open-preferences.json'
+    const setup: Setup = { platform: 'windows', mirror: MIRROR_KINDS, preferencesAt }
+    const w = world(on, [FILE, OTHER], false, [], setup)
     await start($)
     await offer($, [item(FILE, 'Shot'), item(OTHER, 'Other')])
     const ui = await band($)
     await ui.press({ key: `file:${FILE}` })
+    setup.preferences = preferences('images')
     await ui.press({ key: `file:${OTHER}` })
-    expect(w.reads).toEqual(['C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\watched-folders.json', 'C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\watched-folders.json'])
-    expect(w.runs.map(run => [run[0], run[3]?.endsWith('/skills/context-raven/scripts/open.ps1'), run.at(-1)])).toEqual([
+    const mirrorAt = 'C:\\Users\\ann\\AppData\\Roaming\\com.contextraven.desktop\\watched-folders.json'
+    expect(w.reads).toEqual([mirrorAt, preferencesAt, mirrorAt, preferencesAt])
+    expect(w.runs.map(run => [run[0], run[3]?.endsWith('/skills/context-raven/scripts/open.ps1') ?? false, run.at(-1)])).toEqual([
       ['powershell.exe', true, FILE],
-      ['powershell.exe', true, OTHER],
+      ['rundll32.exe', false, OTHER],
     ])
   })
 
@@ -531,6 +594,17 @@ describe('which app opens a file', () => {
     await press($, SHOT)
     expect(w.runs).toEqual([['xdg-open', SHOT]])
     expect(w.reads).toEqual([])
+  })
+
+  test('Linux clicks hand Markdown and HTML to open.sh', async ($, on) => {
+    const w = world(on, ALL, false, [], { platform: 'linux' })
+    await start($)
+    await offer($, [R, M])
+    const ui = await band($)
+    await ui.press({ key: 'file:' + REPORT })
+    await ui.press({ key: 'file:' + MOCK })
+    expect(w.runs.map(([shell, script, path]) => [shell, script?.endsWith('/skills/context-raven/scripts/open.sh'), path]))
+      .toEqual([['sh', true, REPORT], ['sh', true, MOCK]])
   })
 })
 
@@ -584,10 +658,10 @@ describe('pure parts', () => {
 
   test('platform commands keep the path as an argument', () => {
     const path = 'C:\\Review files\\test.md'
-    expect(openCommands(path, 'windows', '/plugin').preferred.slice(-1)).toEqual([path])
-    expect(openCommands(path, 'windows', '/plugin').fallback?.slice(-1)).toEqual([path])
-    expect(openCommands('/x.md', 'linux', '/plugin').preferred.slice(-1)).toEqual(['/x.md'])
-    expect(openCommands('/x.png', 'linux', '/plugin').preferred).toEqual(['xdg-open', '/x.png'])
+    expect(openCommands(path, 'windows', '/plugin', true).preferred.slice(-1)).toEqual([path])
+    expect(openCommands(path, 'windows', '/plugin', true).fallback?.slice(-1)).toEqual([path])
+    expect(openCommands('/x.md', 'linux', '/plugin', true).preferred.slice(-1)).toEqual(['/x.md'])
+    expect(openCommands('/x.png', 'linux', '/plugin', false).preferred).toEqual(['xdg-open', '/x.png'])
   })
 })
 
@@ -635,7 +709,7 @@ describe('the address and mirror rules', () => {
     expect(plainPath('/r/\\\\?\\x', 'macos')).toBe('/r/\\\\?\\x')
   })
 
-  test('opensInRaven: documents always; other files by extension (any case)', () => {
+  test('opensInRaven: legacy Markdown and HTML defaults and case-insensitive extensions', () => {
     const mirror = parseMirror(MIRROR_OPENS)
     for (const one of [mirror, parseMirror(MIRROR_OLD), parseMirror('{"version":1,"folders":[],"opens":[]}'), undefined]) {
       expect(opensInRaven('/elsewhere/x.MD', one)).toBe(true)

@@ -254,7 +254,7 @@ MUTATIONS = {
         '"type": "command", "shell": "bash",', "hook-default-shell",
     ),
     "manifest-version": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.2.0"',
+        "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.4.0"',
         '"version": "99.99.99"', "manifest-versions",
     ),
     "mod-mirror-location": (
@@ -427,7 +427,22 @@ MUTATIONS = {
 
 REGISTER = "plugins/context-raven/hooks/register.tsx"
 OPENS_RULE = "  return extension !== undefined && (mirror?.opens?.includes(extension) ?? false)"
+ROUTE_OFF = "  const off = mirror?.kinds && location ? await readOff($, location, platform) : []"
+ROUTE_RETURN = "  return opensInRaven(real, mirror, off)"
+ROUTE_LEGACY = "  if (isMarkdown(real) || (platform !== 'macos' && platform !== 'windows')) return opensInRaven(real, undefined)"
 MOD_MUTATIONS = {
+    "view-linux-documents-to-default": (
+        REGISTER, ROUTE_LEGACY, "  if (platform === 'linux') return false\n" + ROUTE_LEGACY,
+        "Linux clicks hand Markdown and HTML to open.sh",
+    ),
+    "view-linux-html-to-default": (
+        REGISTER, ROUTE_LEGACY, "  if (platform === 'linux') return isMarkdown(real)\n" + ROUTE_LEGACY,
+        "Linux clicks hand Markdown and HTML to open.sh",
+    ),
+    "view-empty-kinds-as-modern": (
+        REGISTER, "if (kinds.length > 0 && kinds.every", "if (kinds.every",
+        "an empty kinds map keeps legacy HTML routing",
+    ),
     "view-listed-inside": (REGISTER, OPENS_RULE, "  return false", "an extension the app opens, inside a watched folder"),
     "view-require-folder": (
         REGISTER, OPENS_RULE,
@@ -435,10 +450,10 @@ MOD_MUTATIONS = {
         "a listed extension outside every watched folder opens in Context Raven",
     ),
     "view-reject-bad-folder": (
-        REGISTER, "  if (!Array.isArray(mirror.opens)) return {}",
+        REGISTER, "  const parsed: Mirror = {}",
         "  const { folders } = json as { folders?: unknown }\n"
         "  if (!Array.isArray(folders) || folders.some(folder => typeof folder?.path !== 'string')) return undefined\n"
-        "  if (!Array.isArray(mirror.opens)) return {}",
+        "  const parsed: Mirror = {}",
         "a malformed folder entry leaves routing by opens intact",
     ),
     "view-assume-opens-for-old-mirror": (
@@ -454,12 +469,312 @@ MOD_MUTATIONS = {
         "an extension the app does not list goes to the default app",
     ),
     "view-send-documents-to-default": (
-        REGISTER, "  if (isDocument(real)) return true", "  if (isDocument(real)) return false",
-        "Markdown and HTML open in Context Raven wherever they lie",
+        REGISTER, "  if (isMarkdown(path)) return true", "  if (isMarkdown(path)) return false",
+        "a legacy mirror ignores all off settings",
+    ),
+    "view-skip-preference-read": (
+        REGISTER, ROUTE_OFF, "  const off: string[] = []",
+        "the click reads the current preference beside the overridden mirror",
+    ),
+    "view-ignore-off": (
+        REGISTER, ROUTE_RETURN, "  return opensInRaven(real, mirror)",
+        "the click reads the current preference beside the overridden mirror",
+    ),
+    "view-html-unconditional": (
+        REGISTER, "  if (!mirror?.kinds && /\\.html?$/i.test(path)) return true",
+        "  if (/\\.html?$/i.test(path)) return true",
+        "HTML follows its switch and Markdown stays in Context Raven",
+    ),
+    "view-markdown-follows-html": (
+        REGISTER, "  if (isMarkdown(real) || (platform !== 'macos' && platform !== 'windows'))",
+        "  if (isMarkdown(real)) return routeToRaven($, real + '.html', platform)\n"
+        "  if (platform !== 'macos' && platform !== 'windows')",
+        "HTML follows its switch and Markdown stays in Context Raven",
+    ),
+    "view-apply-off-without-kinds": (
+        REGISTER, ROUTE_OFF,
+        "  const off = location ? await readOff($, location, platform) : []\n"
+        "  if (!mirror?.kinds && off.includes('html') && /\\.html?$/i.test(real)) return false",
+        "a legacy mirror ignores all off settings",
+    ),
+    "view-missing-preferences-off": (
+        REGISTER, "  } catch {\n    // Missing or unreadable preferences leave every kind on.",
+        "  } catch (error) {\n    if (!(error instanceof SyntaxError)) return ['images']",
+        "missing preferences keep images on",
+    ),
+    "view-malformed-preferences-off": (
+        REGISTER, "  } catch {\n    // Missing or unreadable preferences leave every kind on.",
+        "  } catch (error) {\n    if (error instanceof SyntaxError) return ['images']",
+        "malformed preferences keep images on",
+    ),
+    "view-accept-other-version": (
+        REGISTER, "preferences?.version === 1 && Array.isArray(preferences.off)",
+        "Array.isArray(preferences?.off)",
+        "another preference version keeps images on",
+    ),
+    "view-accept-malformed-off": (
+        REGISTER, " && preferences.off.every((id: unknown) => typeof id === 'string')", "",
+        "a malformed off array keeps images on",
+    ),
+    "view-unknown-off-uses-first-kind": (
+        REGISTER, ROUTE_RETURN,
+        "  const ids = Object.keys(mirror?.kinds ?? {})\n"
+        "  return opensInRaven(real, mirror, off.map(id => ids.includes(id) ? id : ids[0] ?? id))",
+        "an unknown off id leaves all kinds on",
+    ),
+    "view-ignore-audio-yaml-off": (
+        REGISTER, ROUTE_RETURN,
+        "  return opensInRaven(real, mirror, off.filter(id => id !== 'video-audio' && id !== 'yaml-json'))",
+        "audio and YAML follow the app kind mapping",
+    ),
+    "view-ignore-yaml-json-opens": (
+        REGISTER, ROUTE_RETURN,
+        "  return opensInRaven(real, mirror && { ...mirror, opens: mirror.opens?.filter(ext => !['yaml','yml','json'].includes(ext)) }, off)",
+        "enabled YAML and JSON go to Context Raven",
+    ),
+    "view-windows-ignore-off": (
+        REGISTER, ROUTE_RETURN, "  return opensInRaven(real, mirror, platform === 'windows' ? [] : off)",
+        "on Windows APPDATA provides both files and each click uses the current preference",
     ),
 }
 
+PREFERENCES = "open-preferences.sh"
+PREFS_MIRROR_READ = 'kinds=$(raven_json open-kinds 2>/dev/null < "$mirror")'
+PREFS_READ = 'raven_json open-preferences "${1-}" 2>/dev/null < "$preferences" && return 0'
+PREFS_FALLBACK_UPDATE = r"""json=$(printf '%s\n' '{"version":1,"off":[]}' |
+            RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=$2 raven_json open-preferences "$1")"""
+PREFS_RENAME = '        mv -f -- "$tmp" "$preferences"'
+PREFS_VERSION_ERROR = r"""3) printf '%s\n' 'Update the Context Raven plugin to change file-opening settings.' >&2; exit 1 ;;"""
+PREFS_READ_ERROR = r"""*) printf 'Could not read file-opening settings. Remove %s to reset them.\n' "$preferences" >&2; exit 1 ;;"""
+PREFS_CLEAR = r"""printf '%s\n' '{"version":1,"off":[]}' > "$preferences"; """
+PREFS_DUPLICATE_KEY_GUARD = 'if (seen[key]++) return 0'
+MUTATIONS.update({
+    "preferences-allow-duplicate-off-on-update": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "off" || ENVIRON["RAVEN_OPEN_STATE"] == "")) return 0',
+        "preferences-duplicate-off-update-exit",
+    ),
+    "preferences-allow-duplicate-off-on-list": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "off" || ENVIRON["RAVEN_OPEN_STATE"] != "")) return 0',
+        "preferences-duplicate-off-list",
+    ),
+    "preferences-allow-duplicate-version-on-update": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "version" || ENVIRON["RAVEN_OPEN_STATE"] == "")) return 0',
+        "preferences-duplicate-version-update-exit",
+    ),
+    "preferences-allow-duplicate-version-on-list": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "version" || ENVIRON["RAVEN_OPEN_STATE"] != "")) return 0',
+        "preferences-duplicate-version-list",
+    ),
+    "preferences-reject-nested-keys": (
+        "status.sh", 'if (scope == "open-preferences" && !string_has_nul',
+        'if (mode == "open-preferences" && !string_has_nul',
+        "preferences-ignore-nested-keys",
+    ),
+    "preferences-accept-empty-kinds": (
+        PREFERENCES, PREFS_MIRROR_READ,
+        """kinds=$(sed 's/"kinds":{}/"kinds":{"html":["html"]}/' "$mirror" | raven_json open-kinds 2>/dev/null)""",
+        "preferences-empty-kinds-exit",
+    ),
+    "preferences-overwrite-other-version": (
+        PREFERENCES, PREFS_VERSION_ERROR, "3) " + PREFS_FALLBACK_UPDATE + " ;;",
+        "preferences-version-update-exit",
+    ),
+    "preferences-overwrite-unreadable": (
+        PREFERENCES, PREFS_READ_ERROR, "*) " + PREFS_FALLBACK_UPDATE + " ;;",
+        "preferences-unreadable-update-exit",
+    ),
+    "preferences-clear-other-version-on-error": (
+        PREFERENCES, PREFS_VERSION_ERROR, PREFS_VERSION_ERROR.replace("exit 1", PREFS_CLEAR + "exit 1"),
+        "preferences-version-update-keeps-bytes",
+    ),
+    "preferences-clear-unreadable-on-error": (
+        PREFERENCES, PREFS_READ_ERROR, PREFS_READ_ERROR.replace("exit 1", PREFS_CLEAR + "exit 1"),
+        "preferences-unreadable-update-keeps-bytes",
+    ),
+    "preferences-drop-directory-guard": (
+        PREFERENCES, '        [ ! -d "$preferences" ] || exit 1', '        :', "preferences-directory-exit",
+    ),
+    "preferences-read-existing-directory-as-missing": (
+        PREFERENCES, 'elif [ -e "$preferences" ] || [ -L "$preferences" ]; then\n        read_status=1',
+        'elif [ -e "$preferences" ] || [ -L "$preferences" ]; then\n        read_status=0',
+        "preferences-existing-directory-message",
+    ),
+    "preferences-leak-save-stderr": (
+        PREFERENCES, '    ) 2>/dev/null; then', '    ); then', "preferences-readonly-message",
+    ),
+    "preferences-skip-first-save": (
+        PREFERENCES, PREFS_RENAME, '        [ ! -e "$preferences" ] || mv -f -- "$tmp" "$preferences"',
+        "preferences-first-update",
+    ),
+    "preferences-no-mirror-diagnostic": (
+        PREFERENCES, 'if [ ! -f "$mirror" ]; then', 'if false; then', "preferences-no-mirror-message",
+    ),
+    "preferences-write-without-mirror": (
+        PREFERENCES, 'if [ ! -f "$mirror" ]; then',
+        'if [ ! -f "$mirror" ]; then\n    touch "$(dirname -- "$mirror")/open-preferences.json"',
+        "preferences-no-mirror-no-write",
+    ),
+    "preferences-allow-legacy-mirror": (
+        PREFERENCES, '    exit 1\n}\npreferences=', '    kinds=images\n}\npreferences=', "preferences-legacy-exit",
+    ),
+    "preferences-write-with-legacy-mirror": (
+        PREFERENCES, '    exit 1\n}\npreferences=',
+        '    touch "$(dirname -- "$mirror")/open-preferences.json"\n    exit 1\n}\npreferences=',
+        "preferences-legacy-no-write",
+    ),
+    "preferences-missing-off": (
+        PREFERENCES, """    printf '%s\\n' '{"version":1,"off":[]}' |""",
+        """    printf '%s\\n' '{"version":1,"off":["images"]}' |""", "preferences-missing",
+    ),
+    "preferences-malformed-off": (
+        PREFERENCES, '        RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} ' + PREFS_READ,
+        '        sed \'s/,}/}/g\' "$preferences" |\n'
+        '            RAVEN_OPEN_KINDS=$kinds RAVEN_OPEN_STATE=${2-} ' + PREFS_READ.replace(' < "$preferences"', ''),
+        "preferences-malformed",
+    ),
+    "preferences-accept-nonstring-off": (
+        "status.sh", '                bad_off = 1', '                bad_off = 0', "preferences-malformed-off",
+    ),
+    "preferences-ignore-version": (
+        "status.sh", '                if (has_preference_version && !has_version) exit 3\n'
+        '                if (!has_version || !has_off || bad_off) exit 1',
+        '                if (!has_off || bad_off) exit 1', "preferences-version",
+    ),
+    "preferences-allow-unknown-kind": (
+        PREFERENCES, ' || ! known_kind "$1"; then', '; then', "preferences-unknown-exit",
+    ),
+    "preferences-allow-invalid-state": (
+        PREFERENCES, ' || { [ "$2" != on ] && [ "$2" != off ]; }', '', "preferences-invalid-state",
+    ),
+    "preferences-allow-extra-arguments": (
+        PREFERENCES, 'if [ "$#" -ne 2 ] ||', 'if [ "$#" -gt 3 ] ||', "preferences-arity",
+    ),
+    "preferences-write-on-list": (
+        PREFERENCES, '\nfi\nread_preferences\n',
+        '\nfi\nif [ ! -e "$preferences" ]; then printf \'%s\\n\' \'{"version":1,"off":[]}\' > "$preferences"; fi\n'
+        'read_preferences\n', "preferences-list-no-write",
+    ),
+    "preferences-write-on-invalid-input": (
+        PREFERENCES, '        exit 2',
+        '        printf \'%s\\n\' \'{"version":1,"off":[]}\' > "$preferences"\n        exit 2',
+        "preferences-invalid-no-write",
+    ),
+    "preferences-drop-unknown-ids": (
+        PREFERENCES, 'json=$(read_preferences "$1" "$2")',
+        """json=$(printf '%s\\n' '{"version":1,"off":[]}' | RAVEN_OPEN_STATE=$2 raven_json open-preferences "$1")""",
+        "preferences-preserve-unknown",
+    ),
+    "preferences-skip-saving": (
+        PREFERENCES, PREFS_RENAME, '        :', "preferences-off-result",
+    ),
+    "preferences-write-directly": (
+        PREFERENCES, PREFS_RENAME, '        cat "$tmp" > "$preferences"', "preferences-staged",
+    ),
+    "preferences-append-duplicates": (
+        "status.sh", 'if (state == "off" && !disabled[key]) {', 'if (state == "off") {', "preferences-no-duplicate",
+    ),
+    "preferences-ignore-rename-failure": (
+        PREFERENCES, PREFS_RENAME, PREFS_RENAME + " || :",
+        "preferences-rename-failure",
+    ),
+    "preferences-damage-prior-on-rename-failure": (
+        PREFERENCES, '        printf \'%s\\n\' \'Could not save file-opening settings.\'',
+        '        printf \'%s\\n\' \'{"version":1,"off":[]}\' > "$preferences"\n'
+        '        printf \'%s\\n\' \'Could not save file-opening settings.\'',
+        "preferences-failed-write-keeps-prior",
+    ),
+    "preferences-leave-failed-stage": (
+        PREFERENCES, """        trap 'rm -f -- "$tmp"' 0""", "", "preferences-failed-write-cleans-stage",
+    ),
+    "preferences-ignore-on": (
+        PREFERENCES, 'json=$(read_preferences "$1" "$2")', 'json=$(read_preferences "$1" off)', "preferences-on-result",
+    ),
+    "preferences-drop-unknown-ids-on-enable": (
+        PREFERENCES, '    json=$(read_preferences "$1" "$2") || case $? in',
+        '    json=$(if [ "$2" = on ]; then printf \'%s\\n\' \'{"version":1,"off":[]}\'; else read_preferences "$1" "$2"; fi) || case $? in',
+        "preferences-on-preserves-unknown",
+    ),
+    "preferences-ignore-new-mirror-kind": (
+        PREFERENCES, '    printf \'%s\\n\' "$kinds" | grep -Fxqe "$1"',
+        '    case "$1" in html|images|video-audio|yaml-json) return 0 ;; *) return 1 ;; esac',
+        "preferences-mirror-defined-kind",
+    ),
+    "preferences-skip-help": (
+        PREFERENCES, '[ "$1" = --help ]', '[ "$1" = --no-help ]', "help-open-preferences.sh",
+    ),
+})
+
+WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
+    "windows-preferences-allow-duplicate-keys-on-update": (
+        "open-preferences.ps1", WINDOWS_PREFS_READ,
+        '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:(!$requested)',
+        "windows-preferences-duplicate-off-update-exit",
+    ),
+    "windows-preferences-allow-duplicate-keys-on-list": (
+        "open-preferences.ps1", WINDOWS_PREFS_READ,
+        '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:([bool] $requested)',
+        "windows-preferences-duplicate-off-list",
+    ),
+    "windows-preferences-accept-empty-kinds": (
+        "open-preferences.ps1", "if (!$kinds.Count) { throw 'Kinds are unavailable.' }",
+        "if (!$kinds.Count) { $kinds = @('html') }",
+        "windows-preferences-empty-kinds-exit",
+    ),
+    "windows-preferences-overwrite-other-version": (
+        "open-preferences.ps1", "    if ($readFailure -eq 'version') {", "    if ($false) {",
+        "windows-preferences-version-update-exit",
+    ),
+    "windows-preferences-overwrite-unreadable": (
+        "open-preferences.ps1", "    if ($readFailure -eq 'unreadable') {", "    if ($false) {",
+        "windows-preferences-unreadable-update-exit",
+    ),
+    "windows-preferences-ignore-rename-failure": (
+        "open-preferences.ps1", "if (![ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)) { throw 'Rename failed.' }",
+        "[void] [ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)",
+        "windows-preferences-rename-failure",
+    ),
+    "windows-preferences-allow-unknown-kind": (
+        "open-preferences.ps1", ' -or [Array]::IndexOf($kinds, $args[0]) -lt 0', "",
+        "windows-preferences-unknown-exit",
+    ),
+    "windows-preferences-accept-other-version": (
+        "open-preferences.ps1",
+        'if ($versionField -and (($versionField.Value -isnot [int] -and $versionField.Value -isnot [long]) -or $versionField.Value -ne 1)) {',
+        'if ($false) {', "windows-preferences-version",
+    ),
+    "windows-preferences-drop-unknown-ids": (
+        "open-preferences.ps1", '$off = $saved', '$off = @()', "windows-preferences-preserve-unknown",
+    ),
+    "windows-preferences-write-directly": (
+        "open-preferences.ps1", "if (![ContextRaven.PreferenceFile]::MoveFileExW($temp, $preferences, 1)) { throw 'Rename failed.' }",
+        '[IO.File]::WriteAllText($preferences, $json)',
+        "windows-preferences-atomic-old-link",
+    ),
+    "windows-preferences-bom": (
+        "open-preferences.ps1", '$bytes = [Text.Encoding]::UTF8.GetBytes($json)',
+        '$bytes = [Text.Encoding]::UTF8.GetBytes($json)\n'
+        '            if ($off.Count -eq 1) { $bytes = [byte[]] (239, 187, 191) + $bytes }',
+        "windows-preferences-utf8-no-bom",
+    ),
+    "windows-preferences-collapse-singleton": (
+        "open-preferences.ps1", '$json = @{ version = 1; off = $off } | ConvertTo-Json -Compress -ErrorAction Stop',
+        '$record = @{ version = 1; off = $off }\n'
+        '        if ($off.Count -eq 1) { $record.off = $off[0] }\n'
+        '        $json = $record | ConvertTo-Json -Compress -ErrorAction Stop',
+        "windows-preferences-off-array",
+    ),
+    "windows-preferences-string-version": (
+        "open-preferences.ps1", '$json = @{ version = 1; off = $off } | ConvertTo-Json -Compress -ErrorAction Stop',
+        '$record = @{ version = 1; off = $off }\n'
+        '        if ($off.Count -eq 1) { $record.version = "1" }\n'
+        '        $json = $record | ConvertTo-Json -Compress -ErrorAction Stop',
+        "windows-preferences-numeric-version",
+    ),
     "windows-seen-skip-session-start": (
         "status.ps1", "Write-RavenSeen $PSScriptRoot *> $null\nif ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }",
         "if ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }\nWrite-RavenSeen $PSScriptRoot *> $null",
@@ -709,6 +1024,13 @@ def run(tree, windows_exe, *, mod=False):
     )
 
 
+def copy_for_restore(source, target):
+    if os.name == "nt":
+        shutil.copy2(source, target)
+    else:
+        subprocess.run(["cp", "-p", str(source), str(target)], check=True)
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("cases", nargs="*", default=["all"])
 parser.add_argument("--catalog", type=Path, help="override the source marketplace for a copied tree")
@@ -738,13 +1060,20 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         mutated = original.replace(old, new)
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
-        path.write_text(mutated, encoding="utf-8")
+        backup = parent / (name + ".backup")
+        copy_for_restore(path, backup)
         mod = name in MOD_MUTATIONS
         prefix = r"\(fail\) [^\r\n]*" if mod else "FAIL "
-        result = run(tree, args.windows_exe, mod=mod)
+        try:
+            path.write_text(mutated, encoding="utf-8")
+            result = run(tree, args.windows_exe, mod=mod)
+        finally:
+            copy_for_restore(backup, path)
+            if path.read_bytes() != backup.read_bytes():
+                raise SystemExit(f"FAIL {name}: restored bytes do not match backup")
         match = re.search(fr"{prefix}{re.escape(assertion)}[^\r\n]*", result.stdout)
         if result.returncode != 1 or not match:
             print(result.stdout, end="", flush=True)
             raise SystemExit(f"FAIL {name}: expected failing assertion {assertion!r}")
         line = result.stdout.count("\n", 0, match.start()) + 1
-        print(f"{name} -> exit {result.returncode}, output line {line}: {match.group()}", flush=True)
+        print(f"{name} -> exit {result.returncode}, output line {line}: {match.group()} [restored]", flush=True)
