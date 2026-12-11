@@ -181,6 +181,13 @@ raven_json() {
                 if (invalid || !take(":")) return 0
                 child = ""
                 if (scope == "mirror" && (key == "version" || key == "folders")) child = key
+                if (scope == "open-kinds" && (key == "version" || key == "kinds")) child = key
+                if (scope == "open-preferences" && (key == "version" || key == "off")) child = key
+                if (scope == "kinds") {
+                    if (key == "" || string_has_nul || key ~ /[[:cntrl:]]/ || kind_ids["k:" key]++) return 0
+                    kinds = kinds key "\n"
+                    child = "kind-extensions"
+                }
                 if (scope == "inactive-removed") {
                     if (string_has_nul || key != "roots" || seen[key]++) return 0
                     child = "roots"
@@ -214,13 +221,15 @@ raven_json() {
             if (take("]")) return 1
             child = scope == "folders" ? "folder" : ""
             if (scope == "roots") child = "inactive-root"
+            if (scope == "kind-extensions") child = "kind-extension"
+            if (scope == "off") child = "off-id"
             do {
                 if (!value(child, depth + 1)) return 0
                 if (take("]")) return 1
             } while (take(","))
             return 0
         }
-        function value(scope, depth,    c, number, s) {
+        function value(scope, depth,    c, number, s, start) {
             if (depth > 32) return 0
             whitespace()
             c = substr(json, pos, 1)
@@ -228,6 +237,23 @@ raven_json() {
                 return take("{") && object_value(scope, depth)
             if (scope == "installer-manifest" || scope == "plugin-manifest" || scope == "platforms" || scope == "artifact")
                 return take("{") && object_value(scope, depth)
+            if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences")
+                return take("{") && object_value(scope, depth)
+            if (scope == "kind-extensions" || scope == "off") {
+                if (!take("[") || !array_value(scope, depth)) return 0
+                if (scope == "off") has_off = 1
+                return 1
+            }
+            if (scope == "kind-extension" || scope == "off-id") {
+                start = pos
+                s = string_value()
+                if (invalid) return 0
+                if (scope == "off-id") {
+                    off_id[++off_count] = string_has_nul ? "nul:" s : "k:" s
+                    off_raw[off_count] = substr(json, start, pos - start)
+                }
+                return 1
+            }
             if (scope ~ /^artifact-/ && scope != "artifact-size") {
                 s = string_value()
                 if (invalid || string_has_nul || s ~ /[[:space:][:cntrl:]]/) return 0
@@ -273,8 +299,35 @@ raven_json() {
             if (!match(substr(json, pos), /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/)) return 0
             number = substr(json, pos, RLENGTH)
             pos += RLENGTH
-            if (scope == "version") has_version = number == "1"
+            if (scope == "version")
+                has_version = mode ~ /^open-/ ? number + 0 == 1 : number == "1"
             return 1
+        }
+        function print_open_preferences(    i, n, ids, key, state, separator) {
+            state = ENVIRON["RAVEN_OPEN_STATE"]
+            n = split(ENVIRON["RAVEN_OPEN_KINDS"], ids, "\n")
+            for (i = 1; i <= off_count; i++) disabled[off_id[i]] = 1
+            if (state == "") {
+                for (i = 1; i <= n; i++) print ids[i], disabled["k:" ids[i]] ? "off" : "on"
+                return
+            }
+            key = "k:" dir
+            printf "{\"version\":1,\"off\":["
+            for (i = 1; i <= off_count; i++) {
+                if (state == "on" && off_id[i] == key) continue
+                printf "%s%s", separator, off_raw[i]
+                separator = ","
+            }
+            if (state == "off" && !disabled[key]) {
+                printf "%s\"", separator
+                for (i = 1; i <= length(dir); i++) {
+                    key = substr(dir, i, 1)
+                    if (key == "\"" || key == "\\") printf "\\"
+                    printf "%s", key
+                }
+                printf "\""
+            }
+            print "]}"
         }
         END {
             pos = 1
@@ -294,6 +347,12 @@ raven_json() {
             if (mode == "mirror") {
                 if (!has_version || !has_folders) exit 1
                 printf "status=%s root=%s\n", state, matched
+            } else if (mode == "open-kinds") {
+                if (!has_version || kinds == "") exit 1
+                printf "%s", kinds
+            } else if (mode == "open-preferences") {
+                if (!has_version || !has_off) exit 1
+                print_open_preferences()
             } else if (mode == "inactive-removed") {
                 printf "%s", roots
             } else if (mode == "installer-manifest") {

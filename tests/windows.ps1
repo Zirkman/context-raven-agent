@@ -32,6 +32,102 @@ function Assert-Equal ($Label, $Expected, $Actual) {
     if ($Actual -cne $Expected) { throw "FAIL ${Label}: expected <$Expected>, got <$Actual>" }
 }
 
+function Test-OpenPreferences ($Work) {
+    $previous = $env:CONTEXT_RAVEN_MIRROR
+    $directory = Join-Path $Work 'preferences config'
+    [void] [IO.Directory]::CreateDirectory($directory)
+    $mirror = Join-Path $directory 'renamed-mirror.json'
+    $preferences = Join-Path $directory 'open-preferences.json'
+    $command = Join-Path $scripts 'open-preferences.ps1'
+    $allOn = "html on,images on,video-audio on,yaml-json on"
+    $imagesOff = $allOn.Replace('images on', 'images off')
+    $env:CONTEXT_RAVEN_MIRROR = $mirror
+    $previousError = [Console]::Error
+    $messages = [IO.StringWriter]::new()
+    [Console]::SetError($messages)
+    try {
+        Assert-Equal windows-preferences-help 'Usage: open-preferences.ps1 [<kind> on|off]' (& $command --help)
+        $before = [IO.Directory]::GetFileSystemEntries($directory).Count
+        & $command images off
+        Assert-Equal windows-preferences-no-mirror-exit 1 $LASTEXITCODE
+        Assert-Equal windows-preferences-no-mirror-message $true ($messages.ToString().Contains('Start Context Raven'))
+        Assert-Equal windows-preferences-no-mirror-no-write $before ([IO.Directory]::GetFileSystemEntries($directory).Count)
+        [IO.File]::WriteAllText($mirror, '{"version":1,"folders":[],"opens":["png"]}')
+        $before = [IO.Directory]::GetFileSystemEntries($directory).Count
+        & $command images off
+        Assert-Equal windows-preferences-legacy-exit 1 $LASTEXITCODE
+        Assert-Equal windows-preferences-legacy-message $true ($messages.ToString().Contains('Update or start Context Raven'))
+        Assert-Equal windows-preferences-legacy-no-write $before ([IO.Directory]::GetFileSystemEntries($directory).Count)
+        $fixture = [IO.File]::ReadAllText((Join-Path $scripts '../../../tests/open-mirror.ts')).Split([char] 96)[1]
+        [IO.File]::WriteAllText($mirror, $fixture)
+        Assert-Equal windows-preferences-missing $allOn ((& $command) -join ',')
+        Assert-Equal windows-preferences-list-no-write $false ([IO.File]::Exists($preferences))
+        [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images"],}')
+        Assert-Equal windows-preferences-malformed $allOn ((& $command) -join ',')
+        [IO.File]::WriteAllText($preferences, '{"version":2,"off":["images"]}')
+        Assert-Equal windows-preferences-version $allOn ((& $command) -join ',')
+        [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images",42]}')
+        Assert-Equal windows-preferences-malformed-off $allOn ((& $command) -join ',')
+        $seed = '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}'
+        [IO.File]::WriteAllText($preferences, $seed)
+        foreach ($kind in @('fonts', '../images', "images`nfonts")) {
+            & $command $kind off
+            Assert-Equal windows-preferences-unknown-exit 2 $LASTEXITCODE
+        }
+        Assert-Equal windows-preferences-valid-kinds $true ($messages.ToString().Contains("Valid kinds:`nhtml`nimages`nvideo-audio`nyaml-json"))
+        & $command images maybe
+        Assert-Equal windows-preferences-invalid-state 2 $LASTEXITCODE
+        & $command images
+        Assert-Equal windows-preferences-arity 2 $LASTEXITCODE
+        Assert-Equal windows-preferences-invalid-no-write $seed ([IO.File]::ReadAllText($preferences))
+        Assert-Equal windows-preferences-off-result $imagesOff ((& $command images off) -join ',')
+        Assert-Equal windows-preferences-off-persisted $imagesOff ((& $command) -join ',')
+        $saved = [IO.File]::ReadAllText($preferences) | ConvertFrom-Json
+        $old = $seed | ConvertFrom-Json
+        Assert-Equal windows-preferences-preserve-unknown (($old.off + 'images') -join ',') ($saved.off -join ',')
+        Assert-Equal windows-preferences-off-idempotent $imagesOff ((& $command images off) -join ',')
+        $saved = [IO.File]::ReadAllText($preferences) | ConvertFrom-Json
+        Assert-Equal windows-preferences-no-duplicate 1 @($saved.off | Where-Object { [string]::Equals($_, 'images', [StringComparison]::Ordinal) }).Count
+        $before = [IO.File]::ReadAllText($preferences)
+        $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $reader = [IO.StreamReader]::new([IO.File]::Open($preferences, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing))
+        try {
+            Assert-Equal windows-preferences-atomic-update-result $allOn ((& $command images on) -join ',')
+            Assert-Equal windows-preferences-atomic-old-handle $before ($reader.ReadToEnd())
+        } finally { $reader.Dispose() }
+        Assert-Equal windows-preferences-atomic-new-path $allOn ((& $command) -join ',')
+        & $command images off | Out-Null
+        $before = [IO.File]::ReadAllText($preferences)
+        $locked = [IO.File]::Open($preferences, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            & $command images on
+            Assert-Equal windows-preferences-rename-failure 1 $LASTEXITCODE
+        } finally { $locked.Dispose() }
+        Assert-Equal windows-preferences-failed-write-keeps-prior $before ([IO.File]::ReadAllText($preferences))
+        Assert-Equal windows-preferences-failed-write-cleans-stage 2 ([IO.Directory]::GetFileSystemEntries($directory).Count)
+        Assert-Equal windows-preferences-on-result $allOn ((& $command images on) -join ',')
+        $saved = [IO.File]::ReadAllText($preferences) | ConvertFrom-Json
+        Assert-Equal windows-preferences-on-preserves-unknown ($old.off -join ',') ($saved.off -join ',')
+        [IO.File]::Delete($preferences)
+        Assert-Equal windows-preferences-new-file $imagesOff ((& $command images off) -join ',')
+        $bytes = [IO.File]::ReadAllBytes($preferences)
+        Assert-Equal windows-preferences-utf8-no-bom 123 $bytes[0]
+        $saved = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+        Assert-Equal windows-preferences-off-array $true ($saved.off -is [array])
+        Assert-Equal windows-preferences-one-entry 1 $saved.off.Count
+        Assert-Equal windows-preferences-numeric-version $true (($saved.version -is [int] -or $saved.version -is [long]) -and $saved.version -eq 1)
+        $newMirror = $fixture.Replace('"html":["htm","html"]', '"html":["htm","html"], "extra":["ext"]')
+        [IO.File]::WriteAllText($mirror, $newMirror)
+        $expected = $imagesOff.Replace('html on,', 'html on,extra off,')
+        Assert-Equal windows-preferences-mirror-defined-kind $expected ((& $command extra off) -join ',')
+        'PASS Windows file-opening preferences on disk'
+    } finally {
+        [Console]::SetError($previousError)
+        $messages.Dispose()
+        $env:CONTEXT_RAVEN_MIRROR = $previous
+    }
+}
+
 function Assert-Seen ($Label, $Path, $Client, $Manifest, $Root, $Started) {
     Assert-Equal "$Label-exists" $true ([IO.File]::Exists($Path))
     $stamp = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
@@ -414,6 +510,7 @@ try {
     $fixtureState.installerExit = 0
     $fixtureState.installerProcess = $null
     $env:APPDATA = Join-Path $work 'appdata'
+    Test-OpenPreferences $work
     Test-Seen $work
     $marker = Join-Path $env:APPDATA 'context-raven-agent/app-installed'
     $declineCommands = @{}

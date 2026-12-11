@@ -1,12 +1,11 @@
 ---
 name: context-raven
-description: Use when you have created a local file to present to the user for review, or when the user asks to watch a project, check whether a folder is watched, open a file, or send feedback in Context Raven.
+description: Use to present a local file for review or when the user asks to watch a project, check if a folder is watched, open a file, choose where file types open, or send feedback in Context Raven.
 ---
 
 # Context Raven desktop
 
-Set `skill_dir` (macOS) or `$skillDir` (PowerShell) to this file's directory.
-Run commands in the user's project. Quote each path and value separately.
+Set `skill_dir` (macOS) or `$skillDir` (PowerShell) to this file's directory. Run commands in the user's project. Quote each path and value separately.
 
 ## Check the app or a folder
 
@@ -50,9 +49,7 @@ The installer supports Apple silicon Macs, Windows x64, and Windows 11 on ARM.
 Continue after `result=installed`. If `launched=false`, tell the user the app could not launch.
 On refusal or an unsupported platform, relay the details and give the download link and any file path.
 
-Local folders work without a cloud account. Never ask for cloud sign-in for local work.
-If the user asks about sharing notes, other devices or the cloud vault, offer the
-Context Raven MCP server. The user runs the command; the client handles sign-in.
+Never ask for cloud sign-in for local folders. For sharing notes, other devices or the cloud vault, offer the Context Raven MCP server. The user runs the command and the client handles sign-in.
 
 - Claude Code: `claude mcp add --transport http contextraven https://mcp.contextraven.com/`
 - Codex: `codex mcp add contextraven --url https://mcp.contextraven.com/ && codex mcp login contextraven`
@@ -60,15 +57,19 @@ Context Raven MCP server. The user runs the command; the client handles sign-in.
 
 ## Write files the app shows well
 
-Before you create or substantially edit a Markdown or HTML file for the user to read
-in Context Raven, read `writing.md` in this skill's directory.
+Before you create or substantially edit Markdown or HTML for the user to read in Context Raven, read `writing.md`.
 
 ## Present a file for review
 
-In Claude Code, offer a file for review with `mcp__context-raven__offer`: an
-absolute path and a short label in the user's language, or `url` in place of `path`
-for a page of a dev server you started. Give the path in your reply too; in other
-clients, only the path. Open a Markdown or HTML file in Context Raven only if asked.
+In Claude Code, use `mcp__context-raven__offer` with an absolute path and short label in the user's language, or `url` for a page of a dev server you started.
+Give the path in your reply too. In other clients, give the path only. Open a file yourself only if asked.
+
+## Choose where files open
+
+When asked to switch where agent-offered files open, map HTML to `html`, images or pictures to `images`, video or audio to `video-audio`, and YAML or JSON to `yaml-json`.
+Use `off` for the system default app (for example Preview if set as default) and `on` for Context Raven. Markdown always opens in Context Raven.
+Run `"$skill_dir/scripts/open-preferences.sh" "$kind" "$state"` or `& "$skillDir/scripts/open-preferences.ps1" $kind $state` on Windows. Run without arguments to list the settings.
+Report the result and tell the user the same switch is on the app's **Plugin** page under **Where files open**.
 
 ## Watch a folder or show it in the app
 
@@ -141,5 +142,4 @@ touch "$config/auto-watch-diagnostic"  # Include temp folders
 rm -f "$config/auto-watch-diagnostic"  # Skip temp folders
 ```
 
-With a plugin manifest present, each Claude Code session start and plugin script invocation updates `agents/<client>.json` beside `watched-folders.json`, even with auto-watch off.
-The records stay local. For Git projects, the plugin also updates `activity/<id>.json` for the canonical main Git root. See the README for the record format.
+Claude Code session start and the install, status, watch, open and feedback commands record local agent activity when a plugin manifest is present. See the README.

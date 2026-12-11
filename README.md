@@ -108,7 +108,7 @@ folders. To turn auto-watch off, create the `no-auto-watch` marker described in 
 Auto-watch can re-add a folder that Context Raven removed for inactivity when you start a session there; a folder you removed yourself stays removed.
 
 With a plugin manifest present, each Claude Code session start (including resume,
-clear and compact) and each plugin script invocation updates
+clear and compact) and the install, status, watch, open and feedback commands update
 `agents/<client>.json` beside `watched-folders.json`, even when auto-watch is off.
 The record contains the client, plugin version, `lastSeen` in Unix milliseconds
 and `projectRoot`. The plugin uses the canonical Git root, or `null` when Git
@@ -177,12 +177,11 @@ In Claude Code, the plugin can offer files and pages from a local development se
 
 The row is a Claude Code mod (`plugins/context-raven/hooks/register.tsx`). It:
 
-- registers one tool, `offer`, which the agent calls with a short label and either an absolute file path or the address of a page on a local development server;
-- adds a short paragraph to the system prompt that tells the agent when to use `offer`, only where Claude Code can draw the row;
+- registers one tool, `offer`. Its description tells the agent when to offer a file or a local development page. The agent provides a short label and an absolute file path or page address;
 - keeps the offered paths, addresses and labels in the session's own state, nowhere else;
 - accepts an address only if it is `http` or `https` on `localhost`, `127.0.0.1`, `[::1]`, a `*.localhost` name or a `*.test` name (those two are names reserved for local development; they go wherever your hosts file or DNS points them); the mod parses the address and compares its host, and refuses any other address with an error to the agent;
-- when you select a file, uses its real path to choose the opener. Markdown, HTML and extensions in the app's `watched-folders.json` `opens` list open in Context Raven wherever the file lies. If the list is missing or unreadable, Context Raven opens Markdown and HTML. The system's default app gets other files and handles a failed Context Raven handoff. Context Raven gets the real path and the default app gets the offered path, each as a separate argument;
+- when you select a file, uses its real path to choose the opener. Markdown always opens in Context Raven. With **Where files open** on the desktop **Plugin** page, a kind switched off opens in the system default app. Other files open in Context Raven if their extension is in the app's `watched-folders.json` `opens` list. With an older app that supplies no kinds, HTML also opens in Context Raven by default. The system default app handles unsupported formats and failed Context Raven handoffs. Context Raven gets the real path and the default app gets the offered path, each as a separate argument;
 - keeps at most 12 entries in the row, of which at most 3 are pages: a fourth page pushes the oldest page out and never a file, one call with more than 3 pages is refused whole, and offering a page again (the same address once parsed, so `http://localhost:5173` and `http://localhost:5173/` match, but a different query or fragment does not) replaces its entry;
 - when you select a page's button, starts the system's opener for addresses (`open`, `rundll32.exe url.dll,FileProtocolHandler` or `xdg-open`) with the address as a separate argument, which opens it in your default browser. The plugin makes no request to the address; your browser does.
 
-The mod makes no network requests and sends nothing off your computer.
+When you ask the agent to change **Where files open**, its preference command stores the choice in `open-preferences.json` beside `watched-folders.json` in the app's config directory. Listing the settings only reads local files. The mod and the preference command send nothing off your computer.
