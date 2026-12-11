@@ -66,6 +66,10 @@ sub open_error {
     return { %{result($text, 1)}, structuredContent => {retry => $retry ? JSON::PP::true : JSON::PP::false, %details} };
 }
 
+sub opening_result {
+    return open_error($still_opening, 1, opening => JSON::PP::true);
+}
+
 sub markdown_target {
     my ($path) = @_;
     return unless defined $path && $path =~ m{\A/} && $path !~ /\0/ && $path =~ $markdown_extension;
@@ -154,7 +158,7 @@ sub open_offer {
         keys(%$args) == (exists $args->{index} ? 2 : 1) && defined $index && !ref($index) &&
         $index =~ /\A(?:0|[1-9][0-9]*)\z/ && $index < @$targets;
     return result('Opened.') if $offer->{opened}{$index};
-    return open_error($still_opening, 1) if $offer->{running}{$index};
+    return opening_result() if $offer->{running}{$index};
     return open_error($moved_text, 0) if $offer->{missing}{$index};
     my $path = $targets->[$index];
     my $target = markdown_target($path);
@@ -182,7 +186,7 @@ sub open_offer {
     }
     $running{$child} = [$id, $index];
     $offer->{running}{$index} = 1;
-    return open_error($still_opening, 1);
+    return opening_result();
 }
 
 sub dispatch {
@@ -204,7 +208,7 @@ sub dispatch {
     }
     if ($method eq 'tools/call') {
         my $name = $params->{name} // '';
-        return result('Unknown tool.', 1) unless grep { $_->{name} eq $name } @tools;
+        die {code => -32602, message => 'Unknown tool'} unless grep { $_->{name} eq $name } @tools;
         my $args = $params->{arguments};
         if ($name eq 'open_offer') {
             return open_error($bad_index_text, 0) unless ref($args) eq 'HASH';
@@ -239,6 +243,7 @@ while (<STDIN>) {
     my $reply = {jsonrpc => '2.0', id => $request->{id}};
     my $value = eval { dispatch($request->{method} // '', $request->{params} // {}) };
     if (defined $value) { $reply->{result} = $value }
+    elsif (ref($@) eq 'HASH') { $reply->{error} = $@ }
     else { $reply->{error} = {code => $@ ? -32603 : -32601, message => $@ ? 'Request failed' : 'Unknown method or resource'} }
     print encode_json($reply), "\n";
 }

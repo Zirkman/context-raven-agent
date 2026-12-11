@@ -29,10 +29,16 @@ def send_request(proc, request_id, method, params):
     proc.stdin.write((line + '\n').encode())
 
 
-def read_result(proc, request_id, timeout=15):
+def read_reply(proc, request_id, timeout=15):
     assert select.select([proc.stdout], [], [], timeout)[0], f'No reply within {timeout}s for request {request_id}'
     reply = json.loads(proc.stdout.readline())
-    assert reply['id'] == request_id and 'result' in reply, reply
+    assert reply['jsonrpc'] == '2.0' and reply['id'] == request_id, reply
+    return reply
+
+
+def read_result(proc, request_id, timeout=15):
+    reply = read_reply(proc, request_id, timeout)
+    assert 'result' in reply, reply
     return reply['result']
 
 
@@ -87,7 +93,9 @@ with tempfile.TemporaryDirectory() as temp:
         create, opener, dismiss, status_tool = call('tools/list', {})['tools']
         assert opener['_meta']['ui']['visibility'] == dismiss['_meta']['ui']['visibility'] == ['app']
         assert create['inputSchema']['properties']['files']['maxItems'] == 12
-        assert tool('unregistered') == {'content': [{'type': 'text', 'text': 'Unknown tool.'}], 'isError': True}
+        send_request(proc, 2, 'tools/call', {'name': 'unregistered', 'arguments': {}})
+        unknown = read_reply(proc, 2)
+        assert unknown == {'jsonrpc': '2.0', 'id': 2, 'error': {'code': -32602, 'message': 'Unknown tool'}}, unknown
         uri = create['_meta']['ui']['resourceUri']
         resource, = call('resources/read', {'uri': uri})['contents']
         assert status_tool['name'] == 'offer_status' and status_tool['annotations']['readOnlyHint']
@@ -266,10 +274,10 @@ with tempfile.TemporaryDirectory() as temp:
             reply = read_result(proc, 2, timeout=10.5)
             elapsed = monotonic() - start
             assert elapsed <= 10.5, f'The 12s opener delayed the reply by {elapsed:.3f}s'
-            error(reply, True, still_opening)
+            error(reply, True, still_opening, opening=True)
             assert read_result(proc, 3, timeout=1) == {}
             assert tool('offer_status', id=slow_id)['structuredContent'] == {'opened': []}
-            error(tool('open_offer', id=slow_id), True, still_opening)
+            error(tool('open_offer', id=slow_id), True, still_opening, opening=True)
             assert log.read_bytes()[mark:].decode().splitlines() == expected_handoff, 'The running opener received a second handoff'
         finally:
             release.touch()

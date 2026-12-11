@@ -31,16 +31,24 @@
   const openError = "Could not open the file. Try again.";
   const timeoutText = "No answer from Codex. Try again.";
   const timeoutMs = 15_000;
+  const pollIntervalMs = 2_000;
+  const pollDurationMs = 30_000;
   let offerId;
   let finished = false;
   let pending = null;
   let restoring = null;
+  let polling = null;
   let nextId = 2;
   function send(message) {
     parent.postMessage({jsonrpc: "2.0", ...message}, "*");
   }
+  function requestStatus(id) {
+    send({id, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
+  }
   function hideOffer() {
     if (finished || pending || !offerId) return;
+    clearRestore();
+    clearPoll();
     finished = true;
     send({id: nextId++, method: "tools/call", params: {name: "dismiss_offer", arguments: {id: offerId}}});
     row.hidden = statusText.hidden = true;
@@ -75,10 +83,61 @@
     if (restoring?.timer !== undefined) clearTimeout(restoring.timer);
     restoring = null;
   }
+  function clearPoll() {
+    if (!polling) return;
+    clearTimeout(polling.timer);
+    polling = null;
+  }
+  function finishPoll() {
+    clearPoll();
+    statusText.hidden = true;
+    saveProgress(false);
+  }
+  function startPoll(index) {
+    const deadline = performance.now() + pollDurationMs;
+    function poll() {
+      const id = nextId++;
+      polling.ids.add(id);
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining > 0) {
+        polling.timer = setTimeout(poll, Math.min(pollIntervalMs, remaining));
+      } else {
+        // The last read can still succeed after the polling window closes.
+        polling.finalId = id;
+        polling.timer = setTimeout(finishPoll, timeoutMs);
+      }
+      requestStatus(id);
+    }
+    polling = {index, ids: new Set(), timer: setTimeout(poll, pollIntervalMs)};
+  }
+  function applyTerminalStatus(state) {
+    if (state?.dismissed) {
+      hideOffer();
+      return true;
+    }
+    if (state?.expired) {
+      clearPoll();
+      expireOffer();
+      row.hidden = false;
+      return true;
+    }
+    return false;
+  }
   function focusNext(index) {
     const available = button => !button.hidden && !button.disabled;
     const next = buttons.slice(index + 1).find(available) ?? buttons.find(available) ?? hideButton;
     next.focus();
+  }
+  function completeOpen(index, opened = [index]) {
+    statusText.hidden = true;
+    statusText.textContent = "";
+    for (const openedIndex of opened) if (buttons[openedIndex]) buttons[openedIndex].hidden = true;
+    if (buttons.every(button => button.hidden)) {
+      hideOffer();
+      return;
+    }
+    saveProgress(false);
+    focusNext(index);
   }
   function releaseOpen() {
     clearTimeout(pending.timer);
@@ -106,11 +165,12 @@
       if (!Array.isArray(labels) || !labels.length || !labels.every(label => typeof label === "string")) return;
       const saved = window.openai?.widgetState;
       const savedOffer = saved?.offerId === offer.offerId ? saved : undefined;
+      clearRestore();
+      clearPoll();
       if (savedOffer?.dismissed) return;
       const opened = new Set(Array.isArray(savedOffer?.opened) ? savedOffer.opened : []);
       offerId = offer.offerId;
       finished = false;
-      clearRestore();
       blocked.clear();
       if (Array.isArray(savedOffer?.blocked)) savedOffer.blocked.forEach(index => blocked.add(index));
       statusText.hidden = true;
@@ -131,38 +191,51 @@
       if (savedOffer?.opening || !window.openai?.setWidgetState) {
         // The previous view may have disappeared before the opener replied.
         row.hidden = true;
-        restoring = {id: nextId++};
+        restoring = {id: nextId++, wasOpening: savedOffer?.opening === true};
         restoring.timer = setTimeout(() => {
-          clearRestore();
+          // Show the controls while the original status request is still valid.
+          restoring.timer = undefined;
           row.hidden = false;
           if (savedOffer?.opening) showTimeout();
         }, timeoutMs);
-        send({id: restoring.id, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
+        requestStatus(restoring.id);
       } else {
         row.hidden = buttons.every(button => button.hidden);
       }
     }
     if (restoring && message.id === restoring.id) {
+      const {wasOpening} = restoring;
       clearRestore();
       const state = message.result?.structuredContent;
-      if (state?.dismissed || (Array.isArray(state?.opened) && buttons.every((_, index) => state.opened.includes(index)))) {
-        hideOffer();
-        return;
-      }
-      if (state?.expired) {
-        expireOffer();
-      }
+      if (applyTerminalStatus(state)) return;
       if (Array.isArray(state?.opened)) {
+        if (wasOpening) statusText.hidden = true;
         for (const index of state.opened) if (buttons[index]) buttons[index].hidden = true;
+        if (buttons.every(button => button.hidden)) {
+          hideOffer();
+          return;
+        }
         saveProgress(false);
       }
       row.hidden = false;
+    }
+    if (polling?.ids.delete(message.id)) {
+      const state = message.result?.structuredContent;
+      if (applyTerminalStatus(state)) return;
+      const {index, finalId} = polling;
+      if (Array.isArray(state?.opened) && state.opened.includes(index)) {
+        clearPoll();
+        completeOpen(index, state.opened);
+      } else if (message.id === finalId && Array.isArray(state?.opened)) {
+        finishPoll();
+      }
     }
     if (pending && message.id === pending.id) {
       const index = pending.index;
       const {error, result} = message;
       const failed = !error && result?.isError;
       const expired = failed && result.structuredContent?.expired;
+      const opening = failed && result.structuredContent?.opening === true;
       if (failed && !expired && result.structuredContent?.retry === false) blocked.add(index);
       releaseOpen();
       if (error || result?.isError || !result) {
@@ -170,23 +243,20 @@
         else {
           const text = failed && result.content?.find(item => item.type === "text")?.text;
           showStatus(text || openError);
-          saveProgress(false);
+          saveProgress(opening);
+          if (opening) startPoll(index);
         }
         if (buttons[index].disabled) focusNext(index);
         else buttons[index].focus();
         return;
       }
-      buttons[index].hidden = true;
-      if (buttons.every(button => button.hidden)) {
-        hideOffer();
-        return;
-      }
-      saveProgress(false);
-      focusNext(index);
+      completeOpen(index);
     }
   });
   function openDocument(index) {
     if (finished || pending || !offerId || buttons[index].hidden || buttons[index].disabled) return;
+    clearRestore();
+    clearPoll();
     const selection = buttons.length > 1 ? {index} : {};
     statusText.hidden = true;
     const id = nextId++;

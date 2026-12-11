@@ -8,8 +8,10 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function mount(id, labels, widgetState, texts = {}, {withShim = true} = {}) {
   const buttons = [];
+  let focused;
   const heading = {textContent: html.match(/<strong>([^<]*)<\/strong>/)[1]};
-  const hide = {textContent: html.match(/<button id="hide">([^<]*)<\/button>/)[1], disabled: false, focus() {}};
+  const hide = {textContent: html.match(/<button id="hide">([^<]*)<\/button>/)[1], disabled: false,
+    focus() { focused = this; }};
   const elements = {'.row': {hidden: true}, '#hide': hide, '#status': {hidden: true}};
   elements['.row'].querySelector = selector => { assert.equal(selector, 'strong'); return heading; };
   elements['.row'].insertBefore = (button, anchor) => {assert.equal(anchor, elements['#hide']); buttons.push(button);};
@@ -22,9 +24,10 @@ function mount(id, labels, widgetState, texts = {}, {withShim = true} = {}) {
   let receive;
   const context = {
     parent, window: withShim ? {openai} : {},
+    performance: {now: () => now},
     document: {createElement: tag => {
       assert.equal(tag, 'button');
-      const button = {disabled: false, focus() {}, remove() { buttons.splice(buttons.indexOf(button), 1); }};
+      const button = {disabled: false, focus() { focused = this; }, remove() { buttons.splice(buttons.indexOf(button), 1); }};
       return button;
     }, querySelector: selector => elements[selector], body: {}, documentElement: {style: {}}},
     addEventListener(event, callback) { if (event === 'message') receive = callback; },
@@ -43,14 +46,18 @@ function mount(id, labels, widgetState, texts = {}, {withShim = true} = {}) {
     deliver({method: 'ui/notifications/tool-result', params: {_meta: {offerId, ...(labels ? {labels} : {label: offerId}), ...texts}}});
   deliverOffer(id, labels, texts);
   function advance(ms) {
-    now += ms;
-    for (const [timer, {callback, at}] of timers) {
-      if (at > now) continue;
+    const until = now + ms;
+    while (timers.size) {
+      const [timer, {callback, at}] = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+      if (at > until) break;
+      now = at;
       timers.delete(timer);
       callback();
     }
+    now = until;
   }
-  return {elements, heading, buttons, deliver, deliverOffer, advance, openai, calls: () => calls.filter(m => m.method === 'tools/call')};
+  return {elements, heading, buttons, deliver, deliverOffer, advance, openai,
+    get focused() { return focused; }, calls: () => calls.filter(m => m.method === 'tools/call')};
 }
 
 function visible(card) {
@@ -245,17 +252,134 @@ assert.equal(stalledRestore.elements['.row'].hidden, false);
 assert(stalledRestore.buttons.every(button => !button.disabled));
 assert.equal(stalledRestore.elements['#hide'].disabled, false);
 assert.equal(stalledRestore.elements['#status'].textContent, 'No answer from Codex. Try again.');
-stalledRestore.deliver({id: restoreRequest.id, result: {structuredContent: {opened: [0]}}});
-assert.deepEqual(visible(stalledRestore), labels);
-request(stalledRestore, 0);
 
-const noShim = mount('no-shim', labels, undefined, {}, {withShim: false});
-assert.equal(noShim.calls()[0].params.name, 'offer_status');
-noShim.advance(14_999);
-assert.equal(noShim.elements['.row'].hidden, true);
-noShim.advance(1);
-assert.equal(noShim.elements['.row'].hidden, false);
-assert.equal(noShim.elements['#status'].hidden, true);
-assert.deepEqual(visible(noShim), labels);
-request(noShim, 0);
-console.log('PASS Codex Markdown card: labels, retry, expiry and 15-second timeout');
+function showWithoutShim() {
+  const card = mount('no-shim', labels, undefined, {}, {withShim: false});
+  assert.equal(card.calls()[0].params.name, 'offer_status');
+  card.advance(14_999);
+  assert.equal(card.elements['.row'].hidden, true);
+  card.advance(1);
+  assert.equal(card.elements['.row'].hidden, false);
+  assert.equal(card.elements['#status'].hidden, true);
+  assert.deepEqual(visible(card), labels);
+  return card;
+}
+function replyStatus(card, call, state) {
+  card.deliver({id: call.id, result: {structuredContent: state}});
+}
+for (const state of [{dismissed: true}, {opened: [0, 1, 2]}, {expired: true}]) {
+  const card = showWithoutShim();
+  replyStatus(card, card.calls()[0], state);
+  assert.equal(card.elements['.row'].hidden, !state.expired, 'Apply a late restore reply after showing the row');
+  if (state.expired) {
+    assert(card.buttons.every(button => button.disabled));
+    assert.equal(card.elements['#status'].textContent, expiryText);
+  }
+}
+replyStatus(stalledRestore, restoreRequest, {opened: [0]});
+assert.deepEqual(visible(stalledRestore), labels.slice(1));
+assert.equal(stalledRestore.elements['#status'].hidden, true);
+
+function startSlowOpen(card, index) {
+  replyError(card, request(card, index), true, 'Context Raven is still opening the file. Wait a moment.', {opening: true});
+}
+function toolNames(card) {
+  return card.calls().map(call => call.params.name);
+}
+const slow = mount('slow', labels);
+startSlowOpen(slow, 1);
+assert.equal(slow.openai.widgetState.opening, true);
+slow.advance(1_999);
+assert.deepEqual(toolNames(slow), ['open_offer']);
+slow.advance(1);
+assert.deepEqual(toolNames(slow), ['open_offer', 'offer_status'], 'A slow open must request status after 2 seconds');
+const firstPoll = slow.calls().at(-1);
+assert.equal(firstPoll.params.arguments.id, 'slow');
+slow.advance(2_000);
+assert.deepEqual(toolNames(slow), ['open_offer', 'offer_status', 'offer_status']);
+replyStatus(slow, slow.calls().at(-1), {opened: []});
+replyStatus(slow, firstPoll, {opened: [1]});
+assert.deepEqual(visible(slow), ['Správa', 'Harmonogram']);
+assert.equal(slow.elements['#status'].hidden, true);
+assert.equal(slow.elements['#status'].textContent, '');
+assert.equal(slow.focused, slow.buttons[2]);
+assert.deepEqual(Array.from(slow.openai.widgetState.opened), [1]);
+assert.equal(slow.openai.widgetState.opening, false);
+slow.advance(30_000);
+assert.deepEqual(toolNames(slow), ['open_offer', 'offer_status', 'offer_status']);
+
+const slowLast = mount('slow-last');
+startSlowOpen(slowLast, 0);
+slowLast.advance(2_000);
+replyStatus(slowLast, slowLast.calls().at(-1), {opened: [0]});
+assert.equal(slowLast.elements['.row'].hidden, true);
+assert.equal(slowLast.openai.widgetState.dismissed, true);
+assert.deepEqual(toolNames(slowLast), ['open_offer', 'offer_status', 'dismiss_offer']);
+
+const slowGroup = mount('slow-group', labels);
+startSlowOpen(slowGroup, 0);
+startSlowOpen(slowGroup, 1);
+slowGroup.advance(2_000);
+replyStatus(slowGroup, slowGroup.calls().at(-1), {opened: [0, 1]});
+assert.deepEqual(visible(slowGroup), ['Harmonogram'], 'Apply all confirmed opens from the status snapshot');
+assert.equal(slowGroup.focused, slowGroup.buttons[2]);
+assert.deepEqual(Array.from(slowGroup.openai.widgetState.opened), [0, 1]);
+assert.deepEqual(toolNames(slowGroup), ['open_offer', 'open_offer', 'offer_status']);
+
+const finalPoll = mount('final-poll', labels);
+startSlowOpen(finalPoll, 0);
+finalPoll.advance(29_999);
+assert.deepEqual(toolNames(finalPoll), ['open_offer', ...Array(14).fill('offer_status')]);
+finalPoll.advance(1);
+assert.deepEqual(toolNames(finalPoll), ['open_offer', ...Array(15).fill('offer_status')]);
+finalPoll.advance(1_000);
+replyStatus(finalPoll, finalPoll.calls().at(-1), {opened: [0]});
+assert.deepEqual(visible(finalPoll), labels.slice(1));
+assert.equal(finalPoll.focused, finalPoll.buttons[1]);
+
+const pollTimeout = mount('poll-timeout', labels);
+startSlowOpen(pollTimeout, 0);
+pollTimeout.advance(30_000);
+assert.equal(pollTimeout.openai.widgetState.opening, true);
+pollTimeout.advance(15_000);
+assert.equal(pollTimeout.openai.widgetState.opening, false);
+replyStatus(pollTimeout, pollTimeout.calls().at(-1), {opened: [0]});
+pollTimeout.advance(30_000);
+assert.deepEqual(visible(pollTimeout), labels);
+assert.deepEqual(toolNames(pollTimeout), ['open_offer', ...Array(15).fill('offer_status')]);
+
+for (const state of [{dismissed: true}, {expired: true}]) {
+  const card = mount('terminal-poll', labels);
+  startSlowOpen(card, 0);
+  card.advance(2_000);
+  replyStatus(card, card.calls().at(-1), state);
+  assert.equal(card.elements['.row'].hidden, !state.expired);
+  if (state.expired) {
+    assert(card.buttons.every(button => button.disabled));
+    assert.equal(card.elements['#status'].textContent, expiryText);
+  }
+  const sent = card.calls().length;
+  card.advance(30_000);
+  assert.equal(card.calls().length, sent);
+}
+
+for (const usePoll of [false, true]) {
+  for (const action of ['click', 'hide', 'new offer']) {
+    const card = usePoll ? mount('cancel-poll', labels) : showWithoutShim();
+    if (usePoll) {
+      startSlowOpen(card, 0);
+      card.advance(2_000);
+    }
+    const lookup = card.calls().at(-1);
+    if (action === 'click') request(card, 1);
+    if (action === 'hide') card.elements['#hide'].onclick();
+    if (action === 'new offer') card.deliverOffer('replacement', labels);
+    const sent = card.calls().length;
+    replyStatus(card, lookup, {expired: true});
+    assert.equal(card.elements['#status'].hidden, true, `Ignore old status after ${action}`);
+    assert.equal(card.elements['.row'].hidden, action === 'hide' || (action === 'new offer' && !usePoll));
+    card.advance(30_000);
+    assert.equal(card.calls().length, sent, `Stop status requests after ${action}`);
+  }
+}
+console.log('PASS Codex Markdown card: labels, retry, expiry, slow open and late restore');
