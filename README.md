@@ -90,6 +90,17 @@ codex plugin marketplace upgrade context-raven
 
 For a release, bump `version` in all three `plugin.json` files (`.claude-plugin`, `.codex-plugin`, `.antigravity-plugin`) together.
 
+## Offer Markdown in Codex on macOS
+
+Enable the local card server in your Codex user configuration and start a local chat:
+
+```toml
+[plugins."context-raven@context-raven".mcp_servers.raven_local]
+enabled = true
+```
+
+The agent can offer several Markdown files in one row. Each button carries a short description. Click a description to open it in Context Raven. After a successful open, its button disappears. The row closes after the last document opens. A failed open leaves the button available. **Skryť** dismisses the remaining documents in that offer. The server keeps the target on this Mac until you hide the offer or the tool connection ends. The card callback takes the offer ID and the selected document’s position. Request a fresh offer if the connection restarted or the file was replaced. The file contents are never read by this server. The path supplied by the agent is a Codex tool argument and can appear in the chat history.
+
 ## Add project folders
 
 When adding a folder, the plugin writes the absolute path and timestamp

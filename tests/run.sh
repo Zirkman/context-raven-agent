@@ -678,6 +678,10 @@ open_help=$(sed -n '/^## Open a file$/,/^## Send feedback$/p' "$scripts/../SKILL
 contains skill-open-command 'The open commands hand the file directly to Context Raven.' "$open_help"
 case "$open_help" in *'The View row'*) fail 'skill-open-command describes the View row' ;; esac
 
+if [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/perl ]; then
+    OPENER_LOG="$work/codex-offer-opener" python3 "$repo/tests/codex-offer.py"
+    if command -v node >/dev/null 2>&1; then node "$repo/tests/codex-card.cjs"; fi
+fi
 sh "$repo/tests/install.sh" "$scripts" "$work" || exit "$?"
 
 git init -q "$work/project"

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "raven_local": {
+      "command": "/usr/bin/perl",
+      "args": [
+        "server.pl"
+      ],
+      "enabled": false,
+      "cwd": "./codex-offer"
+    }
+  }
+}

@@ -61,8 +61,8 @@ Before you create or substantially edit Markdown or HTML for the user to read in
 
 ## Present a file for review
 
-In Claude Code, use `mcp__context-raven__offer` with an absolute path and short label in the user's language, or `url` for a page of a dev server you started.
-Give the path in your reply too. In other clients, give the path only. Open a file yourself only if asked.
+In Claude Code, use `mcp__context-raven__offer` with an absolute path and short label in the user's language, or `url` for a page of a dev server you started. Give the path in your reply too.
+In a local Codex chat on macOS, use the local `offer_markdown` tool after creating a Markdown file for review. Give its absolute path and a short label in the user's language. For several documents, call the tool once with `files`, an ordered array of `{path, label}` entries. The card opens the file when the user clicks its label. If the tool is unavailable or you are in another client, give the path only. Open a file yourself only if asked.
 
 ## Choose where files open
 
