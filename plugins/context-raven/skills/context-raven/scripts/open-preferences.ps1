@@ -1,6 +1,27 @@
 . "$PSScriptRoot/status.ps1"
 
-function Read-OpenJson ([string] $File) {
+function Assert-UniqueOpenPreferenceKeys ($Tokens) {
+    $depth = 0
+    $previous = ''
+    $seen = @{}
+    foreach ($token in $Tokens) {
+        $text = $token.Value
+        if ([char]::IsWhiteSpace($text[0])) { continue }
+        if ($text -cin @('{', '[')) { $depth++ }
+        elseif ($text -cin @('}', ']')) { $depth-- }
+        elseif ($depth -eq 1 -and $previous -cin @('{', ',') -and $text[0] -eq '"') {
+            # The tokenizer has already checked the escape syntax.
+            $key = [regex]::Unescape($text)
+            if ($key -cin @('"version"', '"off"')) {
+                if ($seen.ContainsKey($key)) { throw 'Duplicate preference key.' }
+                $seen[$key] = $true
+            }
+        }
+        $previous = $text
+    }
+}
+
+function Read-OpenJson ([string] $File, [switch] $RejectDuplicatePreferenceKeys) {
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $json = $utf8.GetString([IO.File]::ReadAllBytes($File))
     # ConvertFrom-Json can accept syntax outside JSON, such as trailing commas.
@@ -10,6 +31,8 @@ function Read-OpenJson ([string] $File) {
         ($tokens[$tokens.Count - 1].Index + $tokens[$tokens.Count - 1].Length) -ne $json.Length) {
         throw 'Invalid JSON.'
     }
+    # ConvertFrom-Json keeps only the last value for an exact duplicate key.
+    if ($RejectDuplicatePreferenceKeys) { Assert-UniqueOpenPreferenceKeys $tokens }
     $options = @{ ErrorAction = 'Stop' }
     if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { $options.DateKind = 'String' }
     ConvertFrom-Json -InputObject $json @options
@@ -71,7 +94,7 @@ try {
     # Probe the entry itself so a failed read of an existing link is not treated as missing.
     [void] [IO.File]::GetAttributes($preferences)
     $entryFound = $true
-    $record = Read-OpenJson $preferences
+    $record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys
     $versionField = Get-OpenField $record 'version'
     if ($versionField -and (($versionField.Value -isnot [int] -and $versionField.Value -isnot [long]) -or $versionField.Value -ne 1)) {
         $readFailure = 'version'

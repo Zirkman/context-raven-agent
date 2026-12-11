@@ -89,6 +89,21 @@ function Test-OpenPreferences ($Work) {
         [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images","future",42]}')
         Assert-Equal windows-preferences-malformed-off $allOn ((& $command) -join ',')
         Assert-OpenPreferencesUpdateRefused 'windows-preferences-unreadable-update' $command $preferences $messages "Could not read file-opening settings. Remove $preferences to reset them."
+        $duplicatePreferences = [ordered] @{
+            'duplicate-off' = '{"version":1,"off":["future"],"off":["images"]}'
+            'duplicate-off-null' = '{"version":1,"off":["images","future"],"off":null}'
+            'duplicate-version' = '{"version":2,"version":1,"off":["images"]}'
+            'duplicate-escaped-off' = '{"version":1,"off":["images"],"o\u0066f":[]}'
+            'duplicate-escaped-version' = '{"version":1,"versi\u006fn":2,"off":["images"]}'
+        }
+        foreach ($example in $duplicatePreferences.GetEnumerator()) {
+            $label = "windows-preferences-$($example.Key)"
+            [IO.File]::WriteAllText($preferences, $example.Value)
+            Assert-OpenPreferencesUpdateRefused "$label-update" $command $preferences $messages "Could not read file-opening settings. Remove $preferences to reset them."
+            Assert-Equal "$label-list" $allOn ((& $command) -join ',')
+        }
+        [IO.File]::WriteAllText($preferences, '{"version":1,"off":["images"],"extra":[{"off":null,"version":2},"off"],"note":"version"}')
+        Assert-Equal windows-preferences-ignore-nested-keys $imagesOff ((& $command) -join ',')
         $seed = '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}'
         [IO.File]::WriteAllText($preferences, $seed)
         foreach ($kind in @('fonts', '../images', "images`nfonts")) {

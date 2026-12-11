@@ -182,8 +182,10 @@ raven_json() {
                 child = ""
                 if (scope == "mirror" && (key == "version" || key == "folders")) child = key
                 if (scope == "open-kinds" && (key == "version" || key == "kinds")) child = key
-                if (scope == "open-preferences" && key == "version") child = "preference-version"
-                if (scope == "open-preferences" && key == "off") child = key
+                if (scope == "open-preferences" && !string_has_nul && (key == "version" || key == "off")) {
+                    if (seen[key]++) return 0
+                    child = key == "version" ? "preference-version" : key
+                }
                 if (scope == "kinds") {
                     if (key == "" || string_has_nul || key ~ /[[:cntrl:]]/ || kind_ids["k:" key]++) return 0
                     kinds = kinds key "\n"

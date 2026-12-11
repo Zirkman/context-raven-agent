@@ -158,6 +158,20 @@ for _ in range(40): d=[d]
 print(json.dumps({"version":1,"off":["images","future"],"extra":d}))' > "$preferences"
     check_refused_update unreadable "Could not read file-opening settings. Remove $preferences to reset them."
 
+    check_duplicate_preferences() {
+        printf '%s\n' "$2" > "$preferences"
+        check_refused_update "$1" "Could not read file-opening settings. Remove $preferences to reset them."
+        equal "preferences-$1-list" "$all_on" "$("$command")"
+    }
+
+    check_duplicate_preferences duplicate-off '{"version":1,"off":["future"],"off":["images"]}'
+    check_duplicate_preferences duplicate-off-null '{"version":1,"off":["images","future"],"off":null}'
+    check_duplicate_preferences duplicate-version '{"version":2,"version":1,"off":["images"]}'
+    check_duplicate_preferences duplicate-escaped-off '{"version":1,"off":["images"],"o\u0066f":[]}'
+    check_duplicate_preferences duplicate-escaped-version '{"version":1,"versi\u006fn":2,"off":["images"]}'
+    printf '%s\n' '{"version":1,"off":["images"],"extra":[{"off":null,"version":2},"off"],"note":"version"}' > "$preferences"
+    equal preferences-ignore-nested-keys "$images_off" "$("$command")"
+
     printf '%s\n' '{"version":1,"off":["future\u0020kind\n\"\\","images\u0000"]}' > "$preferences"
     cp "$preferences" "$work/preferences-before"
     for kind in fonts "../images" "images

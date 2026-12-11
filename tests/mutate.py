@@ -547,7 +547,33 @@ PREFS_RENAME = '        mv -f -- "$tmp" "$preferences"'
 PREFS_VERSION_ERROR = r"""3) printf '%s\n' 'Update the Context Raven plugin to change file-opening settings.' >&2; exit 1 ;;"""
 PREFS_READ_ERROR = r"""*) printf 'Could not read file-opening settings. Remove %s to reset them.\n' "$preferences" >&2; exit 1 ;;"""
 PREFS_CLEAR = r"""printf '%s\n' '{"version":1,"off":[]}' > "$preferences"; """
+PREFS_DUPLICATE_KEY_GUARD = 'if (seen[key]++) return 0'
 MUTATIONS.update({
+    "preferences-allow-duplicate-off-on-update": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "off" || ENVIRON["RAVEN_OPEN_STATE"] == "")) return 0',
+        "preferences-duplicate-off-update-exit",
+    ),
+    "preferences-allow-duplicate-off-on-list": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "off" || ENVIRON["RAVEN_OPEN_STATE"] != "")) return 0',
+        "preferences-duplicate-off-list",
+    ),
+    "preferences-allow-duplicate-version-on-update": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "version" || ENVIRON["RAVEN_OPEN_STATE"] == "")) return 0',
+        "preferences-duplicate-version-update-exit",
+    ),
+    "preferences-allow-duplicate-version-on-list": (
+        "status.sh", PREFS_DUPLICATE_KEY_GUARD,
+        'if (seen[key]++ && (key != "version" || ENVIRON["RAVEN_OPEN_STATE"] != "")) return 0',
+        "preferences-duplicate-version-list",
+    ),
+    "preferences-reject-nested-keys": (
+        "status.sh", 'if (scope == "open-preferences" && !string_has_nul',
+        'if (mode == "open-preferences" && !string_has_nul',
+        "preferences-ignore-nested-keys",
+    ),
     "preferences-accept-empty-kinds": (
         PREFERENCES, PREFS_MIRROR_READ,
         """kinds=$(sed 's/"kinds":{}/"kinds":{"html":["html"]}/' "$mirror" | raven_json open-kinds 2>/dev/null)""",
@@ -682,7 +708,18 @@ MUTATIONS.update({
     ),
 })
 
+WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
+    "windows-preferences-allow-duplicate-keys-on-update": (
+        "open-preferences.ps1", WINDOWS_PREFS_READ,
+        '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:(!$requested)',
+        "windows-preferences-duplicate-off-update-exit",
+    ),
+    "windows-preferences-allow-duplicate-keys-on-list": (
+        "open-preferences.ps1", WINDOWS_PREFS_READ,
+        '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:([bool] $requested)',
+        "windows-preferences-duplicate-off-list",
+    ),
     "windows-preferences-accept-empty-kinds": (
         "open-preferences.ps1", "if (!$kinds.Count) { throw 'Kinds are unavailable.' }",
         "if (!$kinds.Count) { $kinds = @('html') }",
