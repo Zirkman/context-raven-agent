@@ -90,6 +90,24 @@ codex plugin marketplace upgrade context-raven
 
 For a release, bump `version` in all three `plugin.json` files (`.claude-plugin`, `.codex-plugin`, `.antigravity-plugin`) together.
 
+## Offer Markdown in Codex on macOS
+
+Enable the local card server in your Codex user configuration and start a local chat:
+
+```toml
+[plugins."context-raven@context-raven".mcp_servers.raven_local]
+enabled = true
+```
+
+The agent can offer up to 12 Markdown files (`.md` or `.markdown`) in one row. Each button carries a short description. The card defaults to **View:** and **Hide**. The agent can supply a heading and a Hide label in the language it uses with you.
+
+Click a description to open the file in Context Raven. The button disappears after the card receives confirmation. The row closes after the last confirmation, and **Hide** dismisses the offer at any time between opens. If an open fails, the card tells you whether to try again or request a fresh offer. A saved edit stays available at the same path.
+
+The server keeps the target on this Mac until you hide the offer or the tool connection ends. The card callback takes the offer ID and the selected document’s position. The server does not read file contents. The path supplied by the agent is a Codex tool argument and can appear in the chat history.
+
+- If a symlink replaces the path after the server checks it, the opener can follow that link on this Mac.
+- The server answers `initialize` with MCP protocol version `2025-11-25`.
+
 ## Add project folders
 
 When adding a folder, the plugin writes the absolute path and timestamp

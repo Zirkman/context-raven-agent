@@ -46,6 +46,22 @@ case "${1-}" in
     contextraven://watch\?*) python3 "$WATCH_FIXTURE" capture "$1" || exit 1 ;;
 esac
 printf '%s\n' "${0##*/}" "$@" >> "$OPENER_LOG"
+if [ "${RAVEN_TEST_HANDOFF_READ_STDIN:-}" = 1 ]; then
+    IFS= read -r line || :
+fi
+if [ -n "${RAVEN_TEST_HANDOFF_SLEEP:-}" ]; then
+    sleep "$RAVEN_TEST_HANDOFF_SLEEP"
+fi
+if [ -n "${RAVEN_TEST_HANDOFF_RELEASE:-}" ]; then
+    for _ in 1 2 3 4 5; do
+        [ -e "$RAVEN_TEST_HANDOFF_RELEASE" ] && break
+        sleep 1
+    done
+fi
+if [ -n "${RAVEN_TEST_HANDOFF_LOG:-}" ]; then
+    printf '%s\n' "${CONTEXT_RAVEN_SEEN_CLIENT:-}" "$(pwd -P)" "$(cat "$3")" >> "$RAVEN_TEST_HANDOFF_LOG"
+fi
+[ "${RAVEN_TEST_HANDOFF_NOISE:-}" != 1 ] || printf '%s\n' 'opener output on stdout'
 [ "${RAVEN_TEST_HANDOFF_FAIL:-}" != 1 ]
 STUB
 done
@@ -1206,6 +1222,18 @@ if command -v claude >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR="$work/claude" claude plugin test "$repo/plugins/context-raven"
 else
     printf '%s\n' 'SKIP View row (Claude Code unavailable)'
+fi
+if [ "$(command -p uname -s)" != Darwin ]; then
+    printf '%s\n' 'SKIP Codex Markdown tests (requires macOS)'
+elif [ ! -x /usr/bin/perl ]; then
+    printf '%s\n' 'SKIP Codex Markdown tests (/usr/bin/perl unavailable)'
+else
+    OPENER_LOG="$work/codex-offer-opener" python3 "$repo/tests/codex-offer.py"
+    if command -v node >/dev/null 2>&1; then
+        node "$repo/tests/codex-card.cjs"
+    else
+        printf '%s\n' 'SKIP Codex Markdown card (node unavailable)'
+    fi
 fi
 # Close the test server and remove the fixtures before validating repository JSON.
 cleanup

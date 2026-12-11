@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown offer</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
+  body { margin: 0; color: var(--color-text-primary, CanvasText); }
+  .row:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 8px 4px 12px;
+    background: var(--color-background-secondary, light-dark(#f1f0ed, #363532)); border-radius: 12px; }
+  strong { margin-inline-end: auto; font-weight: 600; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; min-height: 32px; border-radius: 8px; }
+  .document { max-width: 100%; padding: 4px 12px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    background: var(--color-background-tertiary, light-dark(#e2e0db, #4a4843)); }
+  #hide { padding: 4px 8px; background: transparent; color: var(--color-text-secondary, light-dark(#575650, #cbc8be)); }
+  button:hover { text-decoration: underline; }
+  button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+  button:disabled { cursor: default; opacity: .65; }
+  #status { margin: 0; padding: 4px 12px; }
+</style>
+<div class="row" hidden><strong>View:</strong><button id="hide">Hide</button></div>
+<p id="status" role="status" hidden></p>
+<script>
+  const row = document.querySelector(".row");
+  const heading = row.querySelector("strong");
+  let buttons = [];
+  const blocked = new Set();
+  const hideButton = document.querySelector("#hide");
+  const statusText = document.querySelector("#status");
+  const expiredText = "This offer has expired. Ask for the files again.";
+  const openError = "Could not open the file. Try again.";
+  const timeoutText = "No answer from Codex. Try again.";
+  const timeoutMs = 15_000;
+  const pollIntervalMs = 2_000;
+  const pollDurationMs = 30_000;
+  let offerId;
+  let finished = false;
+  let pending = null;
+  let restoring = null;
+  let polling = null;
+  let nextId = 2;
+  function send(message) {
+    parent.postMessage({jsonrpc: "2.0", ...message}, "*");
+  }
+  function requestStatus(id) {
+    send({id, method: "tools/call", params: {name: "offer_status", arguments: {id: offerId}}});
+  }
+  function hideOffer() {
+    if (finished || pending || !offerId) return;
+    clearRestore();
+    clearPoll();
+    finished = true;
+    send({id: nextId++, method: "tools/call", params: {name: "dismiss_offer", arguments: {id: offerId}}});
+    row.hidden = statusText.hidden = true;
+    window.openai?.setWidgetState?.({dismissed: true, offerId});
+  }
+  function saveProgress(opening) {
+    const opened = buttons.flatMap((button, index) => button.hidden ? [index] : []);
+    const state = {offerId, opened, opening};
+    if (blocked.size) state.blocked = [...blocked];
+    if (!statusText.hidden) state.status = statusText.textContent;
+    window.openai?.setWidgetState?.(state);
+  }
+  function showStatus(text) {
+    statusText.textContent = text;
+    statusText.hidden = false;
+  }
+  function expireOffer() {
+    buttons.forEach((button, index) => {
+      if (!button.hidden) {
+        blocked.add(index);
+        button.disabled = true;
+      }
+    });
+    showStatus(expiredText);
+    saveProgress(false);
+  }
+  function showTimeout() {
+    showStatus(timeoutText);
+    saveProgress(false);
+  }
+  function clearRestore() {
+    if (restoring?.timer !== undefined) clearTimeout(restoring.timer);
+    restoring = null;
+  }
+  function clearPoll() {
+    if (!polling) return;
+    clearTimeout(polling.timer);
+    polling = null;
+  }
+  function finishPoll() {
+    clearPoll();
+    statusText.hidden = true;
+    saveProgress(false);
+  }
+  function startPoll(index) {
+    const deadline = performance.now() + pollDurationMs;
+    function poll() {
+      const id = nextId++;
+      polling.ids.add(id);
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining > 0) {
+        polling.timer = setTimeout(poll, Math.min(pollIntervalMs, remaining));
+      } else {
+        // The last read can still succeed after the polling window closes.
+        polling.finalId = id;
+        polling.timer = setTimeout(finishPoll, timeoutMs);
+      }
+      requestStatus(id);
+    }
+    polling = {index, ids: new Set(), timer: setTimeout(poll, pollIntervalMs)};
+  }
+  function applyTerminalStatus(state) {
+    if (state?.dismissed) {
+      hideOffer();
+      return true;
+    }
+    if (state?.expired) {
+      clearPoll();
+      expireOffer();
+      row.hidden = false;
+      return true;
+    }
+    return false;
+  }
+  function focusNext(index) {
+    const available = button => !button.hidden && !button.disabled;
+    const next = buttons.slice(index + 1).find(available) ?? buttons.find(available) ?? hideButton;
+    next.focus();
+  }
+  function completeOpen(index, opened = [index]) {
+    statusText.hidden = true;
+    statusText.textContent = "";
+    for (const openedIndex of opened) if (buttons[openedIndex]) buttons[openedIndex].hidden = true;
+    if (buttons.every(button => button.hidden)) {
+      hideOffer();
+      return;
+    }
+    saveProgress(false);
+    focusNext(index);
+  }
+  function releaseOpen() {
+    clearTimeout(pending.timer);
+    pending = null;
+    buttons.forEach((button, index) => { button.disabled = blocked.has(index); });
+    hideButton.disabled = false;
+  }
+  function setTheme(context) {
+    if (context?.theme === "light" || context?.theme === "dark") {
+      document.documentElement.style.colorScheme = context.theme;
+    }
+  }
+  addEventListener("message", event => {
+    if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
+    const message = event.data;
+    if (message.id === 1 && message.result) {
+      setTheme(message.result.hostContext);
+      send({method: "ui/notifications/initialized", params: {}});
+    }
+    if (message.method === "ui/notifications/host-context-changed") setTheme(message.params);
+    if (message.method === "ui/notifications/tool-result" && pending === null) {
+      const offer = message.params?._meta;
+      if (typeof offer?.offerId !== "string" || offerId === offer.offerId) return;
+      const labels = offer.labels ?? [offer.label];
+      if (!Array.isArray(labels) || !labels.length || !labels.every(label => typeof label === "string")) return;
+      const saved = window.openai?.widgetState;
+      const savedOffer = saved?.offerId === offer.offerId ? saved : undefined;
+      clearRestore();
+      clearPoll();
+      if (savedOffer?.dismissed) return;
+      const opened = new Set(Array.isArray(savedOffer?.opened) ? savedOffer.opened : []);
+      offerId = offer.offerId;
+      finished = false;
+      blocked.clear();
+      if (Array.isArray(savedOffer?.blocked)) savedOffer.blocked.forEach(index => blocked.add(index));
+      statusText.hidden = true;
+      if (savedOffer?.status) showStatus(savedOffer.status);
+      heading.textContent = offer.heading || "View:";
+      hideButton.textContent = offer.hide || "Hide";
+      for (const button of buttons) button.remove();
+      buttons = labels.map((label, index) => {
+        const button = document.createElement("button");
+        button.className = "document";
+        button.textContent = button.title = label;
+        button.hidden = opened.has(index);
+        button.disabled = blocked.has(index);
+        button.onclick = () => openDocument(index);
+        row.insertBefore(button, hideButton);
+        return button;
+      });
+      if (savedOffer?.opening || !window.openai?.setWidgetState) {
+        // The previous view may have disappeared before the opener replied.
+        row.hidden = true;
+        restoring = {id: nextId++, wasOpening: savedOffer?.opening === true};
+        restoring.timer = setTimeout(() => {
+          // Show the controls while the original status request is still valid.
+          restoring.timer = undefined;
+          row.hidden = false;
+          if (savedOffer?.opening) showTimeout();
+        }, timeoutMs);
+        requestStatus(restoring.id);
+      } else {
+        row.hidden = buttons.every(button => button.hidden);
+      }
+    }
+    if (restoring && message.id === restoring.id) {
+      const {wasOpening} = restoring;
+      clearRestore();
+      const state = message.result?.structuredContent;
+      if (applyTerminalStatus(state)) return;
+      if (Array.isArray(state?.opened)) {
+        if (wasOpening) statusText.hidden = true;
+        for (const index of state.opened) if (buttons[index]) buttons[index].hidden = true;
+        if (buttons.every(button => button.hidden)) {
+          hideOffer();
+          return;
+        }
+        saveProgress(false);
+      }
+      row.hidden = false;
+    }
+    if (polling?.ids.delete(message.id)) {
+      const state = message.result?.structuredContent;
+      if (applyTerminalStatus(state)) return;
+      const {index, finalId} = polling;
+      if (Array.isArray(state?.opened) && state.opened.includes(index)) {
+        clearPoll();
+        completeOpen(index, state.opened);
+      } else if (message.id === finalId && Array.isArray(state?.opened)) {
+        finishPoll();
+      }
+    }
+    if (pending && message.id === pending.id) {
+      const index = pending.index;
+      const {error, result} = message;
+      const failed = !error && result?.isError;
+      const expired = failed && result.structuredContent?.expired;
+      const opening = failed && result.structuredContent?.opening === true;
+      if (failed && !expired && result.structuredContent?.retry === false) blocked.add(index);
+      releaseOpen();
+      if (error || result?.isError || !result) {
+        if (expired) expireOffer();
+        else {
+          const text = failed && result.content?.find(item => item.type === "text")?.text;
+          showStatus(text || openError);
+          saveProgress(opening);
+          if (opening) startPoll(index);
+        }
+        if (buttons[index].disabled) focusNext(index);
+        else buttons[index].focus();
+        return;
+      }
+      completeOpen(index);
+    }
+  });
+  function openDocument(index) {
+    if (finished || pending || !offerId || buttons[index].hidden || buttons[index].disabled) return;
+    clearRestore();
+    clearPoll();
+    const selection = buttons.length > 1 ? {index} : {};
+    statusText.hidden = true;
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      releaseOpen();
+      showTimeout();
+      buttons[index].focus();
+    }, timeoutMs);
+    pending = {id, index, timer};
+    saveProgress(true);
+    for (const button of [...buttons, hideButton]) button.disabled = true;
+    send({id, method: "tools/call", params: {name: "open_offer", arguments: {id: offerId, ...selection}}});
+  }
+  hideButton.onclick = hideOffer;
+  new ResizeObserver(() => send({method: "ui/notifications/size-changed",
+    params: {height: document.body.getBoundingClientRect().height}})).observe(document.body);
+  send({id: 1, method: "ui/initialize", params: {appInfo: {name: "Context Raven", version: "1"},
+    appCapabilities: {}, protocolVersion: "2026-01-26"}});
+</script>
+</html>
