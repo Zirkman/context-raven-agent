@@ -29,7 +29,7 @@
   const statusText = document.querySelector("#status");
   const expiredText = "This offer has expired. Ask for the files again.";
   const openError = "Could not open the file. Try again.";
-  const timeoutText = "No answer from Codex. Try again.";
+  const timeoutText = "No answer. Try again.";
   const timeoutMs = 15_000;
   const pollIntervalMs = 2_000;
   const pollDurationMs = 30_000;
@@ -159,7 +159,8 @@
     }
     if (message.method === "ui/notifications/host-context-changed") setTheme(message.params);
     if (message.method === "ui/notifications/tool-result" && pending === null) {
-      const offer = message.params?._meta;
+      const meta = message.params?._meta;
+      const offer = typeof meta?.offerId === "string" ? meta : message.params?.structuredContent;
       if (typeof offer?.offerId !== "string" || offerId === offer.offerId) return;
       const labels = offer.labels ?? [offer.label];
       if (!Array.isArray(labels) || !labels.length || !labels.every(label => typeof label === "string")) return;

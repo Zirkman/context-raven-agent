@@ -107,6 +107,14 @@ for index, name in enumerate(names):
     assert agy_hook.get("type") == "command" and set(agy_hook) <= {"type", "command", "timeout"}, "FAIL antigravity-hook-fields"
     # Hooks block the agent loop (no async), and the default timeout is 30 seconds.
     assert type(agy_hook.get("timeout")) is int and 0 < agy_hook["timeout"] <= 10, "FAIL antigravity-hook-timeout"
+    agy_offer = read(f"{base}/mcp_config.json")["mcpServers"]["raven_local"]
+    assert agy_offer["command"] == "/usr/bin/perl", "FAIL antigravity-offer-command"
+    assert agy_offer["args"] == ["${PLUGIN_ROOT}/codex-offer/server.pl"], "FAIL antigravity-offer-path"
+    assert agy_offer["disabled"] is True, "FAIL antigravity-offer-default"
+    assert agy_offer["env"]["CONTEXT_RAVEN_SEEN_CLIENT"] == "antigravity", "FAIL antigravity-offer-client"
+    codex_offer = read(f"{base}/codex-offer/mcp.json")["mcpServers"]["raven_local"]
+    assert codex_offer["enabled"] is False, "FAIL codex-offer-default"
+    assert codex_offer["env"]["CONTEXT_RAVEN_SEEN_CLIENT"] == "codex", "FAIL codex-offer-client"
     skill = (repo / base / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith(f"---\nname: {name}\ndescription: ")
     # Keep the skill within its loading budget and preserve its safety rules.

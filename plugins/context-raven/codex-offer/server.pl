@@ -30,6 +30,7 @@ my $ui = { ui => { resourceUri => $uri }, 'openai/outputTemplate' => $uri,
            'openai/ui' => { preferredModelDisplayMode => 'inline' } };
 my $resource = { uri => $uri, mimeType => $mime, name => 'Markdown offer' };
 my $handoff = "$FindBin::Bin/../skills/context-raven/scripts/open.sh";
+my $client = ($ENV{CONTEXT_RAVEN_SEEN_CLIENT} // '') eq 'antigravity' ? 'antigravity' : 'codex';
 my $string = { type => 'string', minLength => 1 };
 my $fields = { path => $string, label => { %$string, maxLength => 80 } };
 my $row_text = {type => 'string'};
@@ -115,9 +116,12 @@ sub offer_markdown {
     read($random, my $bytes, 24) == 24 or die 'Random source unavailable';
     my $id = unpack('H*', $bytes);
     $offers{$id} = {targets => \@targets, opened => {}};
-    my $meta = { %$ui, %texts, offerId => $id, labels => \@labels };
-    $meta->{label} = $labels[0] if @labels == 1;
-    return { %{result('Markdown offered.')}, _meta => $meta };
+    my $card = { %texts, offerId => $id, labels => \@labels };
+    $card->{label} = $labels[0] if @labels == 1;
+    my $reply = { %{result('Markdown offered.')}, _meta => { %$ui, %$card } };
+    # Codex sends structuredContent to the model when present, ahead of content.
+    $reply->{structuredContent} = $card if $client eq 'antigravity';
+    return $reply;
 }
 
 sub finish_open {
@@ -171,7 +175,7 @@ sub open_offer {
         # Reserve both directions of the JSON-RPC stream for the server.
         open(STDOUT, '>&', \*STDERR) && open(STDIN, '<', '/dev/null') or _exit(1);
         # open.sh records the client and the current Git project.
-        $ENV{CONTEXT_RAVEN_SEEN_CLIENT} = 'codex';
+        $ENV{CONTEXT_RAVEN_SEEN_CLIENT} = $client;
         exec '/bin/sh', $handoff, $target or _exit(1);
     }
 

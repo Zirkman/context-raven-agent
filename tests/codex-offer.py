@@ -20,8 +20,6 @@ if shutil.which('open') != str(log.parent / 'bin/open'):
     raise SystemExit('The opener stub from tests/run.sh must be first on PATH.')
 
 before = log.read_bytes() if log.exists() else b''
-manifest = json.loads((offer_dir / 'mcp.json').read_text())
-assert manifest['mcpServers']['raven_local']['enabled'] is False
 
 
 def send_request(proc, request_id, method, params):
@@ -43,10 +41,14 @@ def read_result(proc, request_id, timeout=15):
 
 
 @contextmanager
-def connection(**env):
+def connection(client=None, **env):
+    env = {**os.environ, **env}
+    env.pop('CONTEXT_RAVEN_SEEN_CLIENT', None)
+    if client is not None:
+        env['CONTEXT_RAVEN_SEEN_CLIENT'] = client
     with subprocess.Popen(
         ['/usr/bin/perl', str(server)], cwd=offer_dir, stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, bufsize=0, env={**os.environ, **env},
+        stdout=subprocess.PIPE, bufsize=0, env=env,
     ) as proc:
         def call(method, params):
             send_request(proc, 1, method, params)
@@ -73,6 +75,18 @@ def error(result, retry, text, **details):
     assert result['content'] == [{'type': 'text', 'text': text}], result
 
 
+def check_offer_content(reply):
+    assert reply['content'] == [{'type': 'text', 'text': 'Markdown offered.'}], reply
+
+
+def check_antigravity_offer(reply, labels, **texts):
+    check_offer_content(reply)
+    card = {'offerId': reply['_meta']['offerId'], 'labels': labels, **texts}
+    if len(labels) == 1:
+        card['label'] = labels[0]
+    assert reply.get('structuredContent') == card, reply
+
+
 expired = 'This offer has expired. Ask for the files again.'
 moved = 'The file was moved or deleted. Ask for it again.'
 bad_index_text = 'This selection is unavailable. Ask for the files again.'
@@ -84,7 +98,7 @@ with tempfile.TemporaryDirectory() as temp:
     trace = folder / 'handoff'
     with connection(
         RAVEN_TEST_HANDOFF_LOG=str(trace), RAVEN_TEST_HANDOFF_FAIL='0',
-        CONTEXT_RAVEN_SEEN_CLIENT='fixture-other',
+        client='fixture-other',
     ) as (proc, call, tool):
         def offer(path, **texts):
             return tool('offer_markdown', path=str(path), label='Návrh textu', **texts)
@@ -106,6 +120,8 @@ with tempfile.TemporaryDirectory() as temp:
             f.write_text('non-public test body')
         reply = offer(target)
         assert not reply['isError'] and reply['_meta']['label'] == 'Návrh textu'
+        check_offer_content(reply)
+        assert 'structuredContent' not in reply, reply
         assert str(target) not in str(reply) and 'non-public test body' not in str(reply)
         assert {'heading', 'hide'}.isdisjoint(reply['_meta'])
         localized = offer(target, heading='  Pozri:\n návrh  ', hide='  Teraz\t skryť  ')['_meta']
@@ -223,6 +239,22 @@ with tempfile.TemporaryDirectory() as temp:
         for reply in link_results:
             error(reply, False, moved)
         assert len(log.read_bytes()) == mark
+
+    for client, expected in ((None, 'codex'), ('codex', 'codex'), ('antigravity', 'antigravity')):
+        client_trace = folder / f'handoff-{client}'
+        with connection(client=client, RAVEN_TEST_HANDOFF_LOG=str(client_trace)) as (_, _, tool):
+            reply = tool('offer_markdown', path=str(target), label='Draft', heading='Pozri:', hide='Skryť')
+            assert tool('open_offer', id=reply['_meta']['offerId']) == opened_result
+            recorded = client_trace.read_text().splitlines()
+            assert recorded == [expected, str(folder), 'replacement test body'], (client, recorded)
+            if client == 'antigravity':
+                check_antigravity_offer(reply, ['Draft'], heading='Pozri:', hide='Skryť')
+                files = [{'path': str(path), 'label': path.stem} for path in (target, markdown)]
+                group = tool('offer_markdown', files=files)
+                check_antigravity_offer(group, [target.stem, markdown.stem])
+            else:
+                check_offer_content(reply)
+                assert 'structuredContent' not in reply, reply
 
     with connection(RAVEN_TEST_HANDOFF_FAIL='1') as (_, _, tool):
         mark = len(log.read_bytes())

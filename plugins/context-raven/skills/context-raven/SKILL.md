@@ -62,7 +62,7 @@ Before you create or substantially edit Markdown or HTML for the user to read in
 ## Present a file for review
 
 In Claude Code, use `mcp__context-raven__offer` with an absolute path and short label in the user's language, or `url` for a page of a dev server you started. Give the path in your reply too.
-In a local Codex chat on macOS, use the local `offer_markdown` tool after creating a Markdown file for review. Give its absolute path and a short label. For several documents, call the tool once with `files`, an ordered array of `{path, label}` entries. Write the labels, `heading` and `hide` in the language you use with the user. For English, omit `heading` and `hide` to use **View:** and **Hide**. Each of these two fields takes one line of up to 30 characters. The card opens the file when the user clicks its label. If the tool is unavailable or you are in another client, give the path only. Open a file yourself only if asked.
+On macOS, use the local `offer_markdown` tool when available in a local Codex chat or in the Antigravity desktop app or IDE. Give the Markdown file's absolute path and a short label. For several documents, call the tool once with `files`, an ordered array of `{path, label}` entries. Write the labels, `heading` and `hide` in the language you use with the user. For English, omit `heading` and `hide` to use **View:** and **Hide**. Each of these two fields takes one line of up to 30 characters. The card opens the file when the user clicks its label. Give the path only in the terminal `agy` CLI, when the tool is unavailable, or in another client. Open a file yourself only if asked.
 
 ## Choose where files open
 
