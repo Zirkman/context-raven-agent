@@ -1,0 +1,11 @@
+{
+  "context-raven": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "timeout": 10,
+        "command": "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh ./skills/context-raven/scripts/auto-watch.sh --hook-input >/dev/null 2>&1; echo '{}'"
+      }
+    ]
+  }
+}

@@ -54,7 +54,7 @@ MUTATIONS = {
         'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' unknown', "seen-codex",
     ),
     "seen-no-antigravity-client": (
-        "status.sh", "printf '%s\\n' antigravity", "printf '%s\\n' unknown", "seen-antigravity",
+        "status.sh", "plugins/*) printf '%s\\n' antigravity", "plugins/*) printf '%s\\n' unknown", "seen-antigravity",
     ),
     "seen-seconds": (
         "status.sh", "seen=$(date +%s)000", "seen=$(date +%s)", "seen-timestamp",
@@ -133,6 +133,100 @@ MUTATIONS = {
     "codex-hook-stderr": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null; exit 0',
         "seen-codex-hook-empty-root-output",
+    ),
+    "antigravity-hooks-undeclared": (
+        "plugins/context-raven/hooks.json", '"context-raven": {', '"context-ravenX": {', "antigravity-hooks-layout",
+    ),
+    "antigravity-hook-grouped": (
+        "plugins/context-raven/hooks.json", '"type": "command",\n        "timeout": 10,', '"matcher": "startup",\n        "type": "command",\n        "timeout": 10,',
+        "antigravity-hook-fields",
+    ),
+    "antigravity-hook-async": (
+        "plugins/context-raven/hooks.json", '"timeout": 10,', '"timeout": 10,\n        "async": true,', "antigravity-hook-fields",
+    ),
+    "antigravity-hook-default-timeout": ("plugins/context-raven/hooks.json", '        "timeout": 10,\n', "", "antigravity-hook-timeout"),
+    "antigravity-hook-slow-timeout": ("plugins/context-raven/hooks.json", '"timeout": 10,', '"timeout": 600,', "antigravity-hook-timeout"),
+    "antigravity-hook-no-client": ("plugins/context-raven/hooks.json", "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh", "env sh", "antigravity-hook-stamp"),
+    "antigravity-hook-client-ignored": (
+        "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
+        "antigravity-hook-stamp",
+    ),
+    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", ">/dev/null 2>&1; echo", "; echo", "antigravity-hook-stdout"),
+    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
+    "antigravity-hook-no-input-flag": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input", "auto-watch.sh", "antigravity-hook-request"),
+    "antigravity-hook-stays-in-plugin": (
+        "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& : || exit 0', "antigravity-hook-request",
+    ),
+    "antigravity-hook-bad-input-stays-in-plugin": (
+        "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& cd -P -- "$project" || :', "antigravity-hook-git-env-no-project",
+    ),
+    "antigravity-hook-workspace-first": (
+        "status.sh", 'if (hook_cwd == "") hook_cwd = hook_workspace', 'if (hook_workspace != "") hook_cwd = hook_workspace',
+        "antigravity-hook-request",
+    ),
+    "antigravity-hook-no-workspace-fallback": (
+        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "antigravity-hook-workspace-fallback",
+    ),
+    "antigravity-hook-relative-cwd": (
+        "status.sh", 'if (!string_has_nul && substr(s, 1, 1) == "/" && index(s, "\\n") == 0) {',
+        'if (!string_has_nul && index(s, "\\n") == 0) {', "antigravity-hook-workspace-fallback",
+    ),
+    "antigravity-hook-duplicate-cwd": (
+        "status.sh", '                    if (hook_seen[key]++) return 0\n                    child = key == "cwd"', '                    child = key == "cwd"',
+        "antigravity-hook-bad-input-stamp",
+    ),
+    "antigravity-manifest-version": (
+        "plugins/context-raven/.antigravity-plugin/plugin.json", f'"version": "{CURRENT_VERSION}"', '"version": "99.99.99"',
+        "manifest-versions",
+    ),
+    "antigravity-hook-symlink-logical": (
+        "auto-watch.sh", 'cd -P -- "$project"', 'cd -- "$project"', "antigravity-hook-symlink-dotdot",
+    ),
+    "antigravity-hook-git-env": (
+        "auto-watch.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
+    ),
+    "antigravity-hook-no-first-record": (
+        "auto-watch.sh", '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
+    ),
+    "antigravity-hook-record-after-stdin": (
+        "auto-watch.sh",
+        '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n'
+        '    # No usable project: nothing else to do. -P resolves a symlink before a following "..".\n'
+        '    project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
+        '    project=$(head -c 65536 | raven_json hook-input)\n'
+        '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n'
+        '    [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
+        "antigravity-hook-open-pipe-record",
+    ),
+    # The first record may ask Git for a project only from a folder that has none, and that is what these three do.
+    "antigravity-hook-first-write-asks-git-from-root": (
+        "auto-watch.sh", 'raven_write_seen "$script_dir" --no-project', '(cd / && raven_write_seen "$script_dir")',
+        "antigravity-hook-open-pipe-no-git",
+    ),
+    # From the plugin folder (a Git repository in the test), Git names a project, so the first run already differs.
+    "antigravity-hook-first-write-asks-git": (
+        "auto-watch.sh", 'raven_write_seen "$script_dir" --no-project', 'raven_write_seen "$script_dir"', "antigravity-hook-activity-count",
+    ),
+    "antigravity-hook-no-project-flag-ignored": (
+        "status.sh", '[ "${2-}" = --no-project ]', '[ "${2-}" = never ]', "antigravity-hook-activity-count",
+    ),
+    "antigravity-hook-no-cap": (
+        "auto-watch.sh", "head -c 65536 | raven_json hook-input", "cat | raven_json hook-input", "antigravity-hook-oversize-stamp",
+    ),
+    "antigravity-hook-last-workspace": (
+        "status.sh", 'else if (hook_workspace == "") hook_workspace = s', "else hook_workspace = s", "antigravity-hook-workspace-first",
+    ),
+    "antigravity-version-from-claude": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=.claude-plugin/plugin.json; fallback=plugin.json ;;", "seen-antigravity-native-manifest",
+    ),
+    "antigravity-version-legacy-first": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=plugin.json; fallback=.antigravity-plugin/plugin.json ;;", "seen-antigravity-native-manifest",
+    ),
+    "antigravity-version-legacy-dropped": (
+        "status.sh", "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;",
+        "antigravity) manifest=.antigravity-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;", "seen-antigravity:",
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',

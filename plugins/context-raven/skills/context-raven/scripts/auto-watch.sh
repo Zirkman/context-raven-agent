@@ -4,6 +4,15 @@ exec 2>/dev/null
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+if [ "${1-}" = --hook-input ]; then
+    # Antigravity runs a plugin hook in the plugin's own folder and sends the session's working
+    # folder as JSON on stdin. The caller's Git variables would point Git at another repository.
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+    # Record the client first, with no project and no call to Git: the JSON can arrive late or never.
+    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :
+    # No usable project: nothing else to do. -P resolves a symlink before a following "..".
+    project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -P -- "$project" || exit 0
+fi
 # The SessionStart stamp runs in its own hook command (async in Claude Code).
 [ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || raven_write_seen "$script_dir" >/dev/null 2>&1 || :
 

@@ -200,6 +200,10 @@ raven_json() {
                 if (scope == "platforms" && key == dir) child = "artifact"
                 if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
                 if (scope == "plugin-manifest" && key == "version") child = "artifact-version"
+                if (scope == "hook-input" && !string_has_nul && (key == "cwd" || key == "workspacePaths")) {
+                    if (hook_seen[key]++) return 0
+                    child = key == "cwd" ? "hook-cwd" : "hook-workspaces"
+                }
                 if (child != "" && (mode == "installer-manifest" || mode == "plugin-manifest") && seen[child]++) return 0
                 if (scope == "folder" && !string_has_nul && key == "path") {
                     root = string_value()
@@ -225,6 +229,7 @@ raven_json() {
             child = scope == "folders" ? "folder" : ""
             if (scope == "roots") child = "inactive-root"
             if (scope == "kind-extensions") child = "kind-extension"
+            if (scope == "hook-workspaces") child = "hook-workspace"
             if (scope == "off") child = "off-id"
             do {
                 if (!value(child, depth + 1)) return 0
@@ -240,8 +245,20 @@ raven_json() {
                 return take("{") && object_value(scope, depth)
             if (scope == "installer-manifest" || scope == "plugin-manifest" || scope == "platforms" || scope == "artifact")
                 return take("{") && object_value(scope, depth)
-            if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences")
+            if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences" || scope == "hook-input")
                 return take("{") && object_value(scope, depth)
+            if (scope == "hook-workspaces") return c == "[" ? take("[") && array_value(scope, depth) : value("", depth)
+            if (scope == "hook-cwd" || scope == "hook-workspace") {
+                if (c != "\"") return value("", depth)
+                s = string_value()
+                if (invalid) return 0
+                # A folder to enter: absolute, one line. The first usable workspace is the fallback.
+                if (!string_has_nul && substr(s, 1, 1) == "/" && index(s, "\n") == 0) {
+                    if (scope == "hook-cwd") hook_cwd = s
+                    else if (hook_workspace == "") hook_workspace = s
+                }
+                return 1
+            }
             if (scope == "preference-version") {
                 start = pos
                 if (!value("", depth)) return 0
@@ -370,6 +387,10 @@ raven_json() {
                 if (has_preference_version && !has_version) exit 3
                 if (!has_version || !has_off || bad_off) exit 1
                 print_open_preferences()
+            } else if (mode == "hook-input") {
+                if (hook_cwd == "") hook_cwd = hook_workspace
+                if (hook_cwd == "") exit 1
+                print hook_cwd
             } else if (mode == "inactive-removed") {
                 printf "%s", roots
             } else if (mode == "installer-manifest") {
@@ -391,9 +412,12 @@ raven_json() {
 
 raven_seen_client() {
     # Codex plugin hooks set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT but not CODEX_THREAD_ID,
-    # so the plugin's Codex hook names its client.
+    # so the plugin's Codex hook names its client. The Antigravity hook does the same, because
+    # Antigravity also loads plugins from folders other than ~/.gemini.
     if [ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]; then
         printf '%s\n' codex
+    elif [ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]; then
+        printf '%s\n' antigravity
     # PLUGIN_ROOT is shared by non-Claude plugin hosts. The hook uses the same veto.
     elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
         printf '%s\n' claude-code
@@ -433,14 +457,15 @@ raven_write_seen() (
     plugin="$1/../../.."
     case "$client" in
         codex) manifest=.codex-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;
-        antigravity) manifest=plugin.json; fallback=.claude-plugin/plugin.json ;;
+        antigravity) manifest=.antigravity-plugin/plugin.json; fallback=plugin.json ;;
         *) manifest=.claude-plugin/plugin.json; fallback=.codex-plugin/plugin.json ;;
     esac
     [ -f "$plugin/$manifest" ] || manifest=$fallback
     [ -f "$plugin/$manifest" ] || exit 1
     version=$(raven_json plugin-manifest < "$plugin/$manifest") || exit 1
 
-    root=$(raven_git_root --main-worktree) || root=
+    # "--no-project" names no project without asking Git, which a hook may not wait for.
+    if [ "${2-}" = --no-project ]; then root=; else root=$(raven_git_root --main-worktree) || root=; fi
     seen=$(date +%s)000 || exit 1
     case "$seen" in ''|*[!0-9]*) exit 1 ;; esac
 

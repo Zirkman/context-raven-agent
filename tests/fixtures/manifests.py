@@ -71,11 +71,12 @@ for index, name in enumerate(names):
     }
     claude_manifest = read(f"{base}/.claude-plugin/plugin.json")
     codex_manifest = read(f"{base}/.codex-plugin/plugin.json")
-    for manifest in (claude_manifest, codex_manifest):
+    antigravity_manifest = read(f"{base}/.antigravity-plugin/plugin.json")
+    for manifest in (claude_manifest, codex_manifest, antigravity_manifest):
         assert manifest["name"] == name
         assert manifest["description"]
         versions.add(manifest["version"])
-    assert claude_manifest["description"] == codex_manifest["description"]
+    assert claude_manifest["description"] == codex_manifest["description"] == antigravity_manifest["description"]
     assert claude_manifest["author"] == {"name": "Context Raven"}
     assert claude_manifest["homepage"] == "https://www.contextraven.com"
     assert codex_manifest["skills"] == "./skills/"
@@ -94,6 +95,18 @@ for index, name in enumerate(names):
     # Codex waits for every SessionStart hook before the first model request and defaults to 600 seconds.
     assert all(type(hook.get("timeout")) is int and 0 < hook["timeout"] <= 30
                for hook in (codex_auto, codex_seen)), "FAIL codex-hook-timeout"
+    # Antigravity converts a Claude Code plugin by rewriting its hooks, and the converted copy keeps the
+    # Claude-only PLUGIN_ROOT veto while Antigravity sets PLUGIN_ROOT (agy 1.5.25 conversion, measured; the
+    # run itself was not observed). A manifest of its own makes it load the plugin as it is, and then it reads
+    # hooks only from hooks.json at the plugin root, in its own format: named hooks, SessionStart as a flat list.
+    agy_hooks = read(f"{base}/hooks.json")
+    assert list(agy_hooks) == [name], "FAIL antigravity-hooks-layout"
+    agy_session_start = agy_hooks[name].get("SessionStart")
+    assert list(agy_hooks[name]) == ["SessionStart"] and agy_session_start, "FAIL antigravity-hooks-layout"
+    agy_hook, = agy_session_start
+    assert agy_hook.get("type") == "command" and set(agy_hook) <= {"type", "command", "timeout"}, "FAIL antigravity-hook-fields"
+    # Hooks block the agent loop (no async), and the default timeout is 30 seconds.
+    assert type(agy_hook.get("timeout")) is int and 0 < agy_hook["timeout"] <= 10, "FAIL antigravity-hook-timeout"
     skill = (repo / base / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith(f"---\nname: {name}\ndescription: ")
     # Keep the skill within its loading budget and preserve its safety rules.
