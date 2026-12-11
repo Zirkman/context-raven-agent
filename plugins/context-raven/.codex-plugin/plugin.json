@@ -12,7 +12,8 @@
           "hooks": [
             {
               "type": "command",
-              "command": "env CONTEXT_RAVEN_SEEN_CLIENT=codex CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh \"$PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\""
+              "timeout": 10,
+              "command": "env CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh \"$PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\" >/dev/null 2>&1; exit 0"
             }
           ]
         },
@@ -20,7 +21,8 @@
           "hooks": [
             {
               "type": "command",
-              "command": "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --session-start >/dev/null 2>&1"
+              "timeout": 5,
+              "command": "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --session-start >/dev/null 2>&1; exit 0"
             }
           ]
         }

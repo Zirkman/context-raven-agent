@@ -101,7 +101,7 @@ link. Regular links, including links from websites or other apps, ask by default
 ## Watch projects at session start
 
 Auto-watch is on by default in Claude Code on macOS with Context Raven 0.1.15
-or later. The hook preserves previous opt-outs and skips linked Git worktrees,
+or later, and in Codex once you trust the plugin's hooks. The hook preserves previous opt-outs and skips linked Git worktrees,
 projects already in the app, and temp folders. Diagnostic mode includes temp
 folders. To turn auto-watch off, create the `no-auto-watch` marker described in the
 [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md#auto-watch-at-session-start).
@@ -124,7 +124,7 @@ Claude Code started inside a Codex shell, may be recorded as Codex.
 In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
 They record `agents/codex.json` at session start, even when auto-watch is off, and run
 auto-watch at startup. Codex runs a plugin hook only after you review and trust it with
-`/hooks`, and needs a new review when a plugin update changes it. Until then Codex is
+`/hooks`, and asks you to review them again after each plugin update. Until then Codex is
 recorded only when its agent runs a skill script. The hooks use `sh` and are tested on
 macOS; they are not written for Windows. If you added the `auto-watch.sh` hook to
 `~/.codex/hooks.json` by hand, remove it.

@@ -1,6 +1,7 @@
 """Run a clean control and named regressions in disposable repository copies."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,9 @@ import tempfile
 
 
 SCRIPT_DIR = "plugins/context-raven/skills/context-raven/scripts"
+# Read, not typed: a release bump must not break the anchor below.
+CURRENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "plugins/context-raven/.codex-plugin/plugin.json")
+                             .read_text(encoding="utf-8"))["version"]
 MUTATIONS = {
     # Mutations change one decision at a time and must reach the named assertion.
     "seen-skip-session-start": (
@@ -46,7 +50,8 @@ MUTATIONS = {
         "status.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "seen-mode",
     ),
     "seen-no-codex-client": (
-        "status.sh", "printf '%s\\n' codex", "printf '%s\\n' unknown", "seen-codex",
+        "status.sh", 'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' codex',
+        'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' unknown', "seen-codex",
     ),
     "seen-no-antigravity-client": (
         "status.sh", "printf '%s\\n' antigravity", "printf '%s\\n' unknown", "seen-antigravity",
@@ -89,29 +94,45 @@ MUTATIONS = {
         "Windows_NT) powershell.exe -File", "seen-hook-git-bash",
     ),
     "seen-codex-hook-double": (
-        "plugins/context-raven/.codex-plugin/plugin.json", "SEEN_CLIENT=codex CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh",
-        "SEEN_CLIENT=codex sh", "seen-codex-hook-auto-blocking",
+        "plugins/context-raven/.codex-plugin/plugin.json", "env CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh", "env sh", "seen-codex-hook-auto-blocking",
+    ),
+    "seen-auto-watch-flagless": (
+        "auto-watch.sh", 'if CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 "$script_dir/watch.sh"',
+        'if "$script_dir/watch.sh"', "seen-auto-watch-flagless-writes",
     ),
     "codex-hooks-undeclared": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '  "hooks": {\n    "hooks": {', '  "hooksX": {\n    "hooks": {',
-        "codex-manifest-hooks",
+        "plugins/context-raven/.codex-plugin/plugin.json", '  "hooks": {\n    "hooks": {', '  "hooksX": {\n    "hooks": {', "codex-manifest-hooks",
     ),
     "codex-hook-every-start": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks"',
-        '"hooks"', "codex-hook-startup-only",
+        "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks"', '"hooks"', "codex-hook-startup-only",
+    ),
+    "codex-seen-hook-every-start": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '"hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
+        '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
+        "codex-seen-hook-every-start",
     ),
     "codex-hook-no-client": (
-        "plugins/context-raven/.codex-plugin/plugin.json",
-        "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh \\\"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh",
-        "env sh \\\"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh", "seen-codex-hook-agent-writes",
-    ),
-    "codex-hook-async": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1"',
-        '--session-start >/dev/null 2>&1",\n              "async": true', "codex-hook-fields",
+        "plugins/context-raven/.codex-plugin/plugin.json", "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh", "env sh", "seen-codex-hook-agent-writes",
     ),
     "codex-hook-client-ignored": (
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
         "seen-codex-hook-agent-writes",
+    ),
+    "codex-hook-async": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 5,\n              "async": true,', "codex-hook-fields",
+    ),
+    "codex-seen-hook-default-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 600,', "codex-hook-timeout"),
+    "codex-auto-hook-no-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 10,', "", "codex-hook-timeout"),
+    "codex-auto-hook-prints": (
+        "plugins/context-raven/.codex-plugin/plugin.json", 'auto-watch.sh\\" >/dev/null 2>&1; exit 0', 'auto-watch.sh\\"', "seen-codex-hook-silent-handoff",
+    ),
+    "codex-hook-exit-status": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null 2>&1',
+        "seen-codex-hook-empty-root-exit",
+    ),
+    "codex-hook-stderr": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null; exit 0',
+        "seen-codex-hook-empty-root-output",
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',
@@ -212,8 +233,7 @@ MUTATIONS = {
         "auto-watch.sh", '[ "$git_dir" = "$common_dir" ] || exit 0', ":", "auto-linked-worktree",
     ),
     "auto-compare-relative-git-dirs": (
-        "auto-watch.sh", '    git_dir=$(raven_dir "$git_dir") || exit 0\n    common_dir=$(raven_dir "$common_dir") || exit 0\n',
-        "", "auto-default",
+        "status.sh", '    git_dir=$(raven_dir "$1")\n}', '    git_dir=$1\n}', "auto-legacy-off",
     ),
     "auto-allow-old-version": (
         "auto-watch.sh", "supported = $1 > 0", "supported = $3 == 14 || $1 > 0", "auto-old-version",
@@ -271,11 +291,11 @@ MUTATIONS = {
         '[ ! -f "$config/no-auto-watch" ] || [ -f "$config/auto-watch-diagnostic" ] || exit 0', "auto-diagnostic-opt-out",
     ),
     "hook-force-bash": (
-        "plugins/context-raven/hooks/hooks.json", '"type": "command",',
-        '"type": "command", "shell": "bash",', "hook-default-shell",
+        "plugins/context-raven/hooks/hooks.json", '"matcher": "startup",\n        "hooks": [\n          {\n            "type": "command",',
+        '"matcher": "startup",\n        "hooks": [\n          {\n            "type": "command", "shell": "bash",', "hook-default-shell",
     ),
     "manifest-version": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"version": "0.4.0"',
+        "plugins/context-raven/.codex-plugin/plugin.json", f'"version": "{CURRENT_VERSION}"',
         '"version": "99.99.99"', "manifest-versions",
     ),
     "mod-mirror-location": (
@@ -329,7 +349,7 @@ MUTATIONS = {
         "install-wrong-type",
     ),
     "install-duplicate-field": (
-        "status.sh", 'if (child != "" && mode == "installer-manifest" && seen[child]++) return 0', "",
+        "status.sh", 'if (child != "" && (mode == "installer-manifest" || mode == "plugin-manifest") && seen[child]++) return 0', "",
         "install-duplicate",
     ),
     "install-no-codesign": (
@@ -687,7 +707,7 @@ MUTATIONS.update({
     "preferences-drop-unknown-ids": (
         PREFERENCES, 'json=$(read_preferences "$1" "$2")',
         """json=$(printf '%s\\n' '{"version":1,"off":[]}' | RAVEN_OPEN_STATE=$2 raven_json open-preferences "$1")""",
-        "preferences-preserve-unknown",
+        "preferences-version-update-exit",
     ),
     "preferences-skip-saving": (
         PREFERENCES, PREFS_RENAME, '        :', "preferences-off-result",
