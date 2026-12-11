@@ -261,6 +261,45 @@ hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["
 seen_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][1]["hooks"][0]["command"])' \
     "$repo/plugins/context-raven/hooks/hooks.json")
 
+milliseconds() { python3 -c 'import time; print(time.time_ns() // 1_000_000)'; }
+check_seen() {
+    python3 - "$1" "$2" "$3" "$4" "$5" "$6" <<'PY'
+import json
+from pathlib import Path
+import stat
+import sys
+import time
+
+label, target, client, manifest, root, start = sys.argv[1:]
+path = Path(target)
+assert path.is_file(), f"FAIL {label}: {path.name} missing"
+seen = json.loads(path.read_text(encoding="utf-8"))
+version = json.loads(Path(manifest).read_text(encoding="utf-8"))["version"]
+assert seen == dict(client=client, pluginVersion=version, lastSeen=seen.get("lastSeen"),
+                projectRoot=root or None), f"FAIL {label}: fields or values differ: {seen!r}"
+timestamp = seen["lastSeen"]
+assert type(timestamp) is int and int(start) // 1000 * 1000 <= timestamp <= time.time_ns() // 1_000_000, "FAIL seen-timestamp"
+assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-mode"
+PY
+}
+
+check_activity() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import json
+from pathlib import Path
+import stat
+import sys
+
+label, target, agent = sys.argv[1:]
+path = Path(target)
+assert path.is_file(), f"FAIL {label}: {path.name} missing"
+record = json.loads(path.read_text(encoding="utf-8"))
+stamp = json.loads(Path(agent).read_text(encoding="utf-8"))
+assert record == {key: stamp[key] for key in ("projectRoot", "lastSeen", "client")}, f"FAIL {label}: {record!r}"
+assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-activity-mode"
+PY
+}
+
 (
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
     plugin="$repo/plugins/context-raven"
@@ -280,45 +319,6 @@ seen_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1
     mkdir -p "$XDG_CONFIG_HOME/context-raven-agent"
     touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
     cd "$project/child"
-
-    milliseconds() { python3 -c 'import time; print(time.time_ns() // 1_000_000)'; }
-    check_seen() {
-        python3 - "$1" "$2" "$3" "$4" "$5" "$6" <<'PY'
-import json
-from pathlib import Path
-import stat
-import sys
-import time
-
-label, target, client, manifest, root, start = sys.argv[1:]
-path = Path(target)
-assert path.is_file(), f"FAIL {label}: {path.name} missing"
-seen = json.loads(path.read_text(encoding="utf-8"))
-version = json.loads(Path(manifest).read_text(encoding="utf-8"))["version"]
-assert seen == dict(client=client, pluginVersion=version, lastSeen=seen.get("lastSeen"),
-                    projectRoot=root or None), f"FAIL {label}: fields or values differ: {seen!r}"
-timestamp = seen["lastSeen"]
-assert type(timestamp) is int and int(start) // 1000 * 1000 <= timestamp <= time.time_ns() // 1_000_000, "FAIL seen-timestamp"
-assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-mode"
-PY
-    }
-
-    check_activity() {
-        python3 - "$1" "$2" "$3" <<'PY'
-import json
-from pathlib import Path
-import stat
-import sys
-
-label, target, agent = sys.argv[1:]
-path = Path(target)
-assert path.is_file(), f"FAIL {label}: {path.name} missing"
-record = json.loads(path.read_text(encoding="utf-8"))
-stamp = json.loads(Path(agent).read_text(encoding="utf-8"))
-assert record == {key: stamp[key] for key in ("projectRoot", "lastSeen", "client")}, f"FAIL {label}: {record!r}"
-assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-activity-mode"
-PY
-    }
 
     equal seen-auto-watch-silent '' "$(CLAUDE_PLUGIN_ROOT="$plugin" sh -c "$hook_command" 2>&1)"
     [ ! -e "$agents" ] || fail 'seen-auto-watch-blocking'
@@ -869,38 +869,62 @@ rm "$config/auto-watch-diagnostic"
 printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger'
 
 (
-    readme_hook=$(python3 - "$repo/README.md" "$scripts" <<'PY'
-import json
-from pathlib import Path
-import re
-import sys
-
-readme, scripts = sys.argv[1:]
-snippet = re.search(r"```json\n(.*?)\n```", Path(readme).read_text(encoding="utf-8"), re.S)[1]
-command = json.loads(snippet)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-print(command.replace("/absolute/path/to/plugins/context-raven/skills/context-raven/scripts", scripts))
-PY
-    )
+    # Codex runs plugin hooks with PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT set and without
+    # CODEX_THREAD_ID (measured with codex-cli 0.170.0), so the stamp command must name the client.
+    # Codex adds a hook's stdout to the model's context, so both commands must print nothing.
+    codex_manifest="$repo/plugins/context-raven/.codex-plugin/plugin.json"
+    codex_hook() {
+        python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["hooks"]["SessionStart"][int(sys.argv[2])]["hooks"][0]["command"])' \
+            "$codex_manifest" "$1"
+    }
+    codex_auto_command=$(codex_hook 0 2>/dev/null) || fail 'codex-manifest-hooks'
+    codex_seen_command=$(codex_hook 1 2>/dev/null) || fail 'codex-manifest-hooks'
     export XDG_CONFIG_HOME="$work/codex-hook-config"
     codex_data="$work/codex-hook-data"
     mkdir "$codex_data"
     cp "$CONTEXT_RAVEN_MIRROR" "$codex_data/mirror.json"
     export CONTEXT_RAVEN_MIRROR="$codex_data/mirror.json"
     export RAVEN_TEST_SEEN_MOVE_LOG="$work/codex-hook-moves"
-    export CODEX_THREAD_ID=test
-    mkdir "$work/codex-hook-project"
-    git init -q "$work/codex-hook-project"
-    cd "$work/codex-hook-project"
-    equal seen-codex-readme-handoff 'Sent the project folder to Context Raven.' "$(sh -c "$readme_hook")"
-    check_request seen-codex-readme-request "$work/codex-hook-project"
-    equal seen-codex-readme-agent-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
-    equal seen-codex-readme-activity-writes 1 "$(grep -c '/activity/.*\.json$' "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    unset CODEX_THREAD_ID
+    export PLUGIN_ROOT="$repo/plugins/context-raven" CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven"
+    codex_project="$work/codex-hook-project"
+    mkdir "$codex_project"
+    git init -q "$codex_project"
+    cd "$codex_project"
+    rm -f "$OPENER_LOG"
+    before=$(milliseconds)
+    equal seen-codex-hook-silent-handoff '' "$(sh -c "$codex_auto_command" 2>&1)"
+    check_request seen-codex-hook-request "$codex_project"
+    equal seen-codex-hook-handoff-once 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+    [ ! -e "$codex_data/agents" ] || fail 'seen-codex-hook-auto-blocking'
+    # An unset PLUGIN_ROOT must neither print nor fail.
+    for codex_command in "$codex_auto_command" "$codex_seen_command"; do
+        code=0
+        output=$(PLUGIN_ROOT='' sh -c "$codex_command" 2>&1) || code=$?
+        equal seen-codex-hook-empty-root-output '' "$output"
+        equal seen-codex-hook-empty-root-exit 0 "$code"
+    done
+    [ ! -e "$codex_data/agents" ] || fail 'seen-codex-hook-empty-root-wrote'
+    equal seen-codex-hook-silent '' "$(sh -c "$codex_seen_command" 2>&1)"
+    equal seen-codex-hook-agent-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-hook-activity-writes 1 "$(grep -c '/activity/.*\.json$' "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    check_seen seen-codex-hook-stamp "$codex_data/agents/codex.json" codex "$codex_manifest" "$codex_project" "$before"
+    set -- "$codex_data/activity/"*.json
+    equal seen-codex-hook-activity-first-file 1 "$#"
+    check_activity seen-codex-hook-activity "$1" "$codex_data/agents/codex.json"
+    # Without the hook flag, auto-watch.sh stamps once and its nested watch.sh must not stamp again.
+    rm "$RAVEN_TEST_SEEN_MOVE_LOG"
+    mkdir "$work/codex-flagless-project"
+    git init -q "$work/codex-flagless-project"
+    (cd "$work/codex-flagless-project" && CODEX_THREAD_ID=test sh "$scripts/auto-watch.sh" >/dev/null)
+    equal seen-auto-watch-flagless-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
-    equal seen-codex-readme-opt-out '' "$(sh -c "$readme_hook")"
-    equal seen-codex-readme-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-hook-opt-out '' "$(sh -c "$codex_auto_command")"
+    sh -c "$codex_seen_command"
+    equal seen-codex-hook-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
 )
-printf '%s\n' 'PASS Codex README hook refreshes the agent and project activity once'
+printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity once'
 
 python3 "$fixtures/feedback_server.py" "$work/ready" "$work/requests" &
 server_pid=$!

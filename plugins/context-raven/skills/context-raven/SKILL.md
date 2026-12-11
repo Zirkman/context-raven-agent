@@ -131,7 +131,7 @@ The open commands hand the file directly to Context Raven.
 ## Auto-watch at session start
 
 Auto-watch defaults to on with Context Raven 0.1.15 or later on macOS, preserves opt-outs and logs attempted Git roots in `asked`.
-It skips linked Git worktrees and temp folders. Diagnostic mode includes temp folders. See the README for Codex setup.
+It skips linked Git worktrees and temp folders. Diagnostic mode includes temp folders. Codex runs it only after the user approves the plugin's hooks (Codex app: Settings → Hooks; terminal: `/hooks`).
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/context-raven-agent"
@@ -142,4 +142,4 @@ touch "$config/auto-watch-diagnostic"  # Include temp folders
 rm -f "$config/auto-watch-diagnostic"  # Skip temp folders
 ```
 
-Claude Code session start and the install, status, watch, open and feedback commands record local agent activity when a plugin manifest is present. See the README.
+Claude Code and Codex session start and the install, status, watch, open and feedback commands record local agent activity when a plugin manifest is present. See the README.

@@ -1,7 +1,32 @@
 {
   "name": "context-raven",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Check watched folders, open local files, offer files in a View: row, and send feedback to Context Raven.",
   "skills": "./skills/",
-  "license": "MIT"
+  "license": "MIT",
+  "hooks": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "matcher": "startup",
+          "hooks": [
+            {
+              "type": "command",
+              "timeout": 10,
+              "command": "env CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh \"$PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\" >/dev/null 2>&1; exit 0"
+            }
+          ]
+        },
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "timeout": 5,
+              "command": "env CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --session-start >/dev/null 2>&1; exit 0"
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

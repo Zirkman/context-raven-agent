@@ -79,7 +79,21 @@ for index, name in enumerate(names):
     assert claude_manifest["author"] == {"name": "Context Raven"}
     assert claude_manifest["homepage"] == "https://www.contextraven.com"
     assert codex_manifest["skills"] == "./skills/"
-    assert "hooks" not in codex_manifest
+    # Codex reads hooks/hooks.json strictly (it rejects the Claude mod's "modules" key) unless the
+    # manifest declares its own hooks, so this declaration is what keeps Codex from dropping the plugin's hooks.
+    codex_session_start = codex_manifest.get("hooks", {}).get("hooks", {}).get("SessionStart")
+    assert codex_session_start, "FAIL codex-manifest-hooks"
+    codex_auto_group, codex_seen_group = codex_session_start
+    assert codex_auto_group.get("matcher") == "startup", "FAIL codex-hook-startup-only"
+    assert "matcher" not in codex_seen_group, "FAIL codex-seen-hook-every-start"
+    codex_auto, = codex_auto_group["hooks"]
+    codex_seen, = codex_seen_group["hooks"]
+    # No "async": a Codex run that ends right after the first turn lost the handoff with it (measured, 0.170.0).
+    assert all(hook["type"] == "command" and set(hook) <= {"type", "command", "timeout"}
+               for hook in (codex_auto, codex_seen)), "FAIL codex-hook-fields"
+    # Codex waits for every SessionStart hook before the first model request and defaults to 600 seconds.
+    assert all(type(hook.get("timeout")) is int and 0 < hook["timeout"] <= 30
+               for hook in (codex_auto, codex_seen)), "FAIL codex-hook-timeout"
     skill = (repo / base / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith(f"---\nname: {name}\ndescription: ")
     # Keep the skill within its loading budget and preserve its safety rules.

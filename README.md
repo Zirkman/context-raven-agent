@@ -101,7 +101,7 @@ link. Regular links, including links from websites or other apps, ask by default
 ## Watch projects at session start
 
 Auto-watch is on by default in Claude Code on macOS with Context Raven 0.1.15
-or later. The hook preserves previous opt-outs and skips linked Git worktrees,
+or later, and in Codex once you trust the plugin's hooks. The hook preserves previous opt-outs and skips linked Git worktrees,
 projects already in the app, and temp folders. Diagnostic mode includes temp
 folders. To turn auto-watch off, create the `no-auto-watch` marker described in the
 [desktop skill](plugins/context-raven/skills/context-raven/SKILL.md#auto-watch-at-session-start).
@@ -121,28 +121,15 @@ The shell scripts round `lastSeen` down to whole seconds. When two writes race,
 the recorded time can go backwards by milliseconds. A nested agent, such as
 Claude Code started inside a Codex shell, may be recorded as Codex.
 
-This plugin ships without a Codex hook. On macOS, merge this `SessionStart` entry into
-`~/.codex/hooks.json`, replace the example path with the installed script's
-absolute path, then review and trust the hook in Codex with `/hooks`. This hook
-refreshes `agents/codex.json` once at startup, even when auto-watch is off.
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"/absolute/path/to/plugins/context-raven/skills/context-raven/scripts/auto-watch.sh\""
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
+They record `agents/codex.json` at session start, even when auto-watch is off, and run
+auto-watch at startup. Codex runs a plugin hook only after you approve it: in the Codex app,
+open **Settings → Hooks** (or **Review hooks** in the composer when it appears); in the
+terminal, run `/hooks`. Codex asks you to approve them again after each plugin update
+([OpenAI: plugin-bundled hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)). Until then Codex is
+recorded only when its agent runs a skill script. The hooks use `sh` and are tested on
+macOS; they are not written for Windows. If you added the `auto-watch.sh` hook to
+`~/.codex/hooks.json` by hand, remove it.
 
 ## Feedback privacy
 

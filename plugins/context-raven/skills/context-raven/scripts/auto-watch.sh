@@ -4,7 +4,7 @@ exec 2>/dev/null
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
-# Claude Code's SessionStart stamp runs in its own async command.
+# The SessionStart stamp runs in its own hook command (async in Claude Code).
 [ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || raven_write_seen "$script_dir" >/dev/null 2>&1 || :
 
 if [ "${1-}" = --help ]; then
