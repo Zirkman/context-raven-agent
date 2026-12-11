@@ -72,10 +72,13 @@ length=$(printf '%s' "$message" | LC_ALL=C tr -d '\200-\277' | wc -c)
 [ -n "$email" ] || invalid 'Supply your reply-to email address.'
 version=$(raven_app_version)
 platform=$(uname -sr)
+client=$(raven_seen_client "$script_dir")
+plugin_version=$(raven_plugin_version "$script_dir" "$client" 2>/dev/null) || plugin_version=unknown
+plugin="$plugin_version · $client"
 
 if ! "$confirmed"; then
-    printf 'Message:\n%s\nEmail: %s\nVersion: %s\nPlatform: %s\nImages: %s\n' \
-        "$message" "$email" "$version" "$platform" "${images:-none}"
+    printf 'Message:\n%s\nEmail: %s\nVersion: %s\nPlatform: %s\nPlugin: %s\nImages: %s\n' \
+        "$message" "$email" "$version" "$platform" "$plugin" "${images:-none}"
     exit 3
 fi
 
@@ -84,6 +87,7 @@ if ! response=$(curl -q --silent --show-error --connect-timeout 10 --max-time 60
     --write-out '\n%{http_code}' \
     --form-string "message=$message" --form-string "email=$email" \
     --form-string "version=$version" --form-string "platform=$platform" \
+    --form-string "plugin=$plugin" \
     "$@" --url "$endpoint"); then
     printf 'HTTP %s\n%s\n' "${response##*"$raven_nl"}" 'Could not complete the feedback request.' >&2
     exit 1

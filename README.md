@@ -148,7 +148,8 @@ warns that `hooks/hooks.json` is never loaded: that file is the Claude Code hook
 
 The desktop plugin shows a preview and asks for your approval before it
 sends feedback. The request sends your message, reply-to email, app version,
-operating system, and any images you name. The Context Raven team receives
+operating system, plugin version and agent (in the `plugin` field), and any
+images you name. The Context Raven team receives
 the feedback by email. The request includes image filenames as attachment
 names. Project names, local paths and other file contents stay local unless
 you include them in the message or attachments.

@@ -200,15 +200,10 @@ function Write-RavenSeenFile ([string] $Directory, [string] $Name, [hashtable] $
     }
 }
 
-function Write-RavenSeen ([string] $ScriptDirectory) {
+function Get-RavenPluginVersion ([string] $ScriptDirectory, [string] $Client) {
     try {
-        $mirror = Get-RavenMirrorPath
-        if (!$mirror) { return }
-        $mirror = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirror)
-        $dataDirectory = [IO.Path]::GetDirectoryName($mirror)
-        $client = Get-RavenSeenClient $ScriptDirectory
         $plugin = Join-Path $ScriptDirectory '../../..'
-        $paths = switch ($client) {
+        $paths = switch ($Client) {
             'codex' { '.codex-plugin/plugin.json'; '.claude-plugin/plugin.json' }
             'antigravity' { '.antigravity-plugin/plugin.json'; 'plugin.json' }
             default { '.claude-plugin/plugin.json'; '.codex-plugin/plugin.json' }
@@ -217,6 +212,19 @@ function Write-RavenSeen ([string] $ScriptDirectory) {
         if (![IO.File]::Exists($manifest)) { $manifest = Join-Path $plugin $paths[1] }
         $version = ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop).version
         if ($version -isnot [string] -or $version -cnotmatch '\A\d+\.\d+\.\d+([-+][A-Za-z0-9.+-]+)?\z') { return }
+        return $version
+    } catch { }
+}
+
+function Write-RavenSeen ([string] $ScriptDirectory) {
+    try {
+        $mirror = Get-RavenMirrorPath
+        if (!$mirror) { return }
+        $mirror = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirror)
+        $dataDirectory = [IO.Path]::GetDirectoryName($mirror)
+        $client = Get-RavenSeenClient $ScriptDirectory
+        $version = Get-RavenPluginVersion $ScriptDirectory $client
+        if (!$version) { return }
         $projectRoot = $null
         try { $projectRoot = Get-RavenGitRoot } catch { }
         $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
