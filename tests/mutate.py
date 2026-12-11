@@ -186,17 +186,29 @@ MUTATIONS = {
         "auto-watch.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
     ),
     "antigravity-hook-no-first-record": (
-        "auto-watch.sh", '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
+        "auto-watch.sh", '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
     ),
     "antigravity-hook-record-after-stdin": (
         "auto-watch.sh",
-        '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n'
+        '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n'
         '    # No usable project: nothing else to do. -P resolves a symlink before a following "..".\n'
         '    project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
         '    project=$(head -c 65536 | raven_json hook-input)\n'
-        '    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :\n'
+        '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n'
         '    [ -n "$project" ] && cd -P -- "$project" || exit 0\n',
         "antigravity-hook-open-pipe-record",
+    ),
+    # The first record may ask Git for a project only from a folder that has none, and that is what these three do.
+    "antigravity-hook-first-write-asks-git-from-root": (
+        "auto-watch.sh", 'raven_write_seen "$script_dir" --no-project', '(cd / && raven_write_seen "$script_dir")',
+        "antigravity-hook-open-pipe-no-git",
+    ),
+    # From the plugin folder (a Git repository in the test), Git names a project, so the first run already differs.
+    "antigravity-hook-first-write-asks-git": (
+        "auto-watch.sh", 'raven_write_seen "$script_dir" --no-project', 'raven_write_seen "$script_dir"', "antigravity-hook-activity-count",
+    ),
+    "antigravity-hook-no-project-flag-ignored": (
+        "status.sh", '[ "${2-}" = --no-project ]', '[ "${2-}" = never ]', "antigravity-hook-activity-count",
     ),
     "antigravity-hook-no-cap": (
         "auto-watch.sh", "head -c 65536 | raven_json hook-input", "cat | raven_json hook-input", "antigravity-hook-oversize-stamp",

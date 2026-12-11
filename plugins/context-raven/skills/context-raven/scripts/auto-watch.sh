@@ -8,8 +8,8 @@ if [ "${1-}" = --hook-input ]; then
     # Antigravity runs a plugin hook in the plugin's own folder and sends the session's working
     # folder as JSON on stdin. The caller's Git variables would point Git at another repository.
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
-    # Record the client first, from a folder that holds no project: the JSON can arrive late or never.
-    (cd / && raven_write_seen "$script_dir") >/dev/null 2>&1 || :
+    # Record the client first, with no project and no call to Git: the JSON can arrive late or never.
+    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :
     # No usable project: nothing else to do. -P resolves a symlink before a following "..".
     project=$(head -c 65536 | raven_json hook-input) && [ -n "$project" ] && cd -P -- "$project" || exit 0
 fi

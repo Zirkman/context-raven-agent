@@ -464,7 +464,8 @@ raven_write_seen() (
     [ -f "$plugin/$manifest" ] || exit 1
     version=$(raven_json plugin-manifest < "$plugin/$manifest") || exit 1
 
-    root=$(raven_git_root --main-worktree) || root=
+    # "--no-project" names no project without asking Git, which a hook may not wait for.
+    if [ "${2-}" = --no-project ]; then root=; else root=$(raven_git_root --main-worktree) || root=; fi
     seen=$(date +%s)000 || exit 1
     case "$seen" in ''|*[!0-9]*) exit 1 ;; esac
 

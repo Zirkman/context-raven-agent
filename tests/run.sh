@@ -1032,13 +1032,20 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     before=$(milliseconds)
     mkfifo "$work/agy-pipe"
     exec 7<>"$work/agy-pipe"
+    # A git that logs each call and then runs the real one: the first record must not ask Git for a project
+    # (Git can block on its own configuration, and the host stops the hook after 10 seconds).
+    mkdir "$work/agy-fakegit"
+    printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$AGY_GIT_LOG"' 'exec "$AGY_REAL_GIT" "$@"' > "$work/agy-fakegit/git"
+    chmod +x "$work/agy-fakegit/git"
     # The hook must not inherit the write end, or closing it here would not end the input.
-    sh -c "$agy_command" 7>&- <"$work/agy-pipe" >"$work/agy-pipe-output" 2>&1 &
+    env PATH="$work/agy-fakegit:$PATH" AGY_GIT_LOG="$work/agy-git-log" AGY_REAL_GIT="$(command -v git)" \
+        sh -c "$agy_command" 7>&- <"$work/agy-pipe" >"$work/agy-pipe-output" 2>&1 &
     agy_pid=$!
     waited=0
     while [ ! -s "$agy_data/agents/antigravity.json" ] && [ "$waited" -lt 25 ]; do sleep 0.2; waited=$((waited + 1)); done
     [ -s "$agy_data/agents/antigravity.json" ] || fail 'antigravity-hook-open-pipe-record: no record within 5 seconds'
     kill -0 "$agy_pid" 2>/dev/null || fail 'antigravity-hook-open-pipe-running: the hook ended before the pipe closed'
+    [ ! -s "$work/agy-git-log" ] || fail "antigravity-hook-open-pipe-no-git: the first record called git: $(cat "$work/agy-git-log")"
     check_seen antigravity-hook-open-pipe "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" '' "$before"
     exec 7>&-
     wait "$agy_pid"
