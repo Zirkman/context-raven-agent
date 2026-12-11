@@ -385,6 +385,38 @@ check_request watch-request "$special"
 equal watch-request-atomic staged "$(cat "$WATCH_RENAME_LOG" 2>/dev/null || :)"
 rm "$requests/"*.json "$OPENER_LOG"
 
+inactive_data="$work/inactive-status"
+mkdir "$inactive_data" "$work/later-inactive"
+check_inactive_status_and_watch() {
+    cat > "$CONTEXT_RAVEN_MIRROR" <<EOF
+{"version":1,"inactive":true,"folders":[
+  {"inactive": true,"path":"$work/a/b"},
+  {"path":"$work/a/bc","inactive":false},
+  {"path":"$work/unwatched","metadata":{"inactive":true}},
+  {"path":"$work/escaped-slash","inactive":"true"},
+  {"path":"$work/later-inactive","inactive":true}
+]}
+EOF
+    equal status-inactive 'status=not-watched root=' "$(status "$work/a/b")"
+    equal status-inactive-path-first 'status=not-watched root=' "$(status "$work/later-inactive")"
+    equal status-inside-inactive 'status=not-watched root=' "$(status "$work/a/b/child")"
+    for folder in a/bc unwatched escaped-slash; do
+        equal "status-active $folder" "status=watched root=$work/$folder" "$(status "$work/$folder")"
+        equal "watch-active $folder" 'This folder is watched.' "$("$scripts/watch.sh" "$work/$folder")"
+    done
+    [ ! -e "$OPENER_LOG" ] && [ ! -e "$inactive_data/watch-requests" ] || fail 'watch-active opened a link or wrote a request'
+    started_at=$(date +%s)
+    equal watch-inactive-handoff 'Sent the folder to Context Raven.' "$("$scripts/watch.sh" "$work/a/b")"
+    equal watch-inactive-opener open "$(first < "$OPENER_LOG")"
+    equal watch-inactive-link-count 1 "$(grep -c '^contextraven://' "$OPENER_LOG")"
+    check_request watch-inactive-request "$work/a/b"
+}
+(
+    CONTEXT_RAVEN_MIRROR="$inactive_data/mirror.json" OPENER_LOG="$inactive_data/opener" \
+        WATCH_OPEN_LOG="$inactive_data/watch.jsonl" WATCH_RENAME_LOG="$inactive_data/rename" check_inactive_status_and_watch
+)
+printf '%s\n' 'PASS inactive status and explicit watch handoff'
+
 CONTEXT_RAVEN_MIRROR='' "$scripts/watch.sh" "$special" >/dev/null
 check_request watch-default-request "$special"
 rm "$default_requests/"*.json "$OPENER_LOG"
@@ -501,6 +533,12 @@ equal auto-temp '' "$(CONTEXT_RAVEN_TEMP_ROOTS="/nonexistent-temp-root $work" ru
 no_auto_handoff() {
     [ ! -e "$OPENER_LOG" ] && [ ! -e "$requests" ] || fail "$1 opened a link or wrote a request"
 }
+auto_mirror_dir="$work/auto-inactive-mirror"
+mkdir "$auto_mirror_dir"
+cp "$inactive_data/mirror.json" "$auto_mirror_dir/mirror.json"
+equal auto-inactive-mirror '' "$(CONTEXT_RAVEN_MIRROR="$auto_mirror_dir/mirror.json" run_hook "$work/a/b")"
+no_auto_handoff auto-inactive-mirror
+[ ! -e "$auto_mirror_dir/watch-requests" ] && [ ! -e "$config/asked" ] || fail 'auto-inactive-mirror wrote a request or ledger'
 worktrees=$(mktemp -d "$repo/.context-raven-worktree.XXXXXXXX")
 git -C "$work/project" -c user.name='Test Fixture' -c user.email='test@example.invalid' \
     -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Worktree fixture'

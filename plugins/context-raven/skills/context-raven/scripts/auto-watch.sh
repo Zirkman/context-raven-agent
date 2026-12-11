@@ -82,7 +82,8 @@ printf '%s\n' "$version" | LC_ALL=C awk -F '[.+-]' '
     }
     END { exit (NR != 1 || !supported) }
 ' || exit 0
-status=$(raven_status_main "$dir")
+# An inactive mirror entry wakes through the session activity record.
+status=$(CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 raven_status_main "$dir")
 case "$status" in 'status=not-watched '*) ;; *) exit 0 ;; esac
 
 # A second session can reach this point before the first app handoff.

@@ -107,7 +107,7 @@ raven_mirror_path() {
 
 # Parse JSON bytes in the C locale. Only the requested schema fields affect the result.
 raven_json() {
-    LC_ALL=C RAVEN_JSON_MODE=$1 RAVEN_JSON_DIR=${2-} awk '
+    LC_ALL=C RAVEN_JSON_MODE=$1 RAVEN_JSON_DIR=${2-} RAVEN_JSON_AUTO_WATCH=${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-} awk '
         { json = json $0 "\n" }
         function whitespace() {
             while (substr(json, pos, 1) ~ /[ \t\r\n]/) pos++
@@ -167,7 +167,6 @@ raven_json() {
             return ""
         }
         function consider(root,    prefix) {
-            if (substr(root, 1, 1) != "/") { invalid = 1; return }
             if (root == dir) { state = "watched"; matched = root; return }
             prefix = root "/"
             if (state != "watched" && index(dir, prefix) == 1 && length(root) > length(matched)) {
@@ -175,7 +174,7 @@ raven_json() {
                 matched = root
             }
         }
-        function object_value(scope, depth,    key, child, has_path) {
+        function object_value(scope, depth,    key, child, root, inactive) {
             if (take("}")) return scope != "folder"
             do {
                 key = string_value()
@@ -187,14 +186,27 @@ raven_json() {
                     child = "roots"
                 }
                 if (scope == "feedback" && (key == "success" || key == "message")) child = key
-                if (scope == "folder" && key == "path") { child = key; has_path = 1 }
                 if (scope == "installer-manifest" && key == "platforms") child = "platforms"
                 if (scope == "platforms" && key == dir) child = "artifact"
                 if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
                 if (scope == "plugin-manifest" && key == "version") child = "artifact-version"
                 if (child != "" && (mode == "installer-manifest" || mode == "plugin-manifest") && seen[child]++) return 0
-                if (!value(child, depth + 1)) return 0
-                if (take("}")) return scope != "folder" || has_path
+                if (scope == "folder" && !string_has_nul && key == "path") {
+                    root = string_value()
+                    if (invalid || string_has_nul || substr(root, 1, 1) != "/") return 0
+                } else {
+                    if (scope == "folder" && !string_has_nul && key == "inactive") {
+                        whitespace()
+                        inactive = substr(json, pos, 4) == "true"
+                    }
+                    if (!value(child, depth + 1)) return 0
+                }
+                if (take("}")) {
+                    if (scope != "folder") return 1
+                    if (root == "") return 0
+                    if (!inactive || auto_watch) consider(root)
+                    return 1
+                }
             } while (take(","))
             return 0
         }
@@ -244,12 +256,8 @@ raven_json() {
                 if (index(s, "\n") == 0) roots = roots s "\n"
                 return 1
             }
-            if (scope == "path" || scope == "message" || c == "\"") {
+            if (scope == "message" || c == "\"") {
                 s = string_value()
-                if (scope == "path") {
-                    if (string_has_nul) return 0
-                    consider(s)
-                }
                 if (scope == "message") message = s
                 return !invalid && scope != "version" && scope != "success"
             }
@@ -272,6 +280,7 @@ raven_json() {
             pos = 1
             dir = ENVIRON["RAVEN_JSON_DIR"]
             mode = ENVIRON["RAVEN_JSON_MODE"]
+            auto_watch = ENVIRON["RAVEN_JSON_AUTO_WATCH"] == "1"
             state = "not-watched"
             if (mode == "inactive-removed") {
                 # The reader appends a completion marker so awk can count bytes even without a final newline.
