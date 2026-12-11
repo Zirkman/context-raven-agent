@@ -123,8 +123,10 @@ Claude Code started inside a Codex shell, may be recorded as Codex.
 
 In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
 They record `agents/codex.json` at session start, even when auto-watch is off, and run
-auto-watch at startup. Codex runs a plugin hook only after you review and trust it with
-`/hooks`, and asks you to review them again after each plugin update. Until then Codex is
+auto-watch at startup. Codex runs a plugin hook only after you approve it: in the Codex app,
+open **Settings → Hooks** (or **Review hooks** in the composer when it appears); in the
+terminal, run `/hooks`. Codex asks you to approve them again after each plugin update
+([OpenAI: plugin-bundled hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)). Until then Codex is
 recorded only when its agent runs a skill script. The hooks use `sh` and are tested on
 macOS; they are not written for Windows. If you added the `auto-watch.sh` hook to
 `~/.codex/hooks.json` by hand, remove it.
