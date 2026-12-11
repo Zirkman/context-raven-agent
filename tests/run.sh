@@ -36,6 +36,7 @@ export WATCH_FIXTURE="$fixtures/check_watch_request.py"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
+unset CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK
 mkdir -p "$HOME/Applications/Context Raven.app" "$work/bin"
 for command in open xdg-open; do
     cat > "$work/bin/$command" <<'STUB'
@@ -51,6 +52,17 @@ done
 cat > "$work/bin/mv" <<'STUB'
 #!/bin/sh
 case "${4-}" in
+    */agents/*.json|*/activity/*.json)
+        if [ -n "${RAVEN_TEST_SEEN_MOVE_LOG:-}" ]; then
+            case "$3" in *.json) exit 1 ;; esac
+            [ "${3%/*}" = "${4%/*}" ] || exit 1
+            printf '%s\n' "$4" >> "$RAVEN_TEST_SEEN_MOVE_LOG"
+        fi
+        if [ "${RAVEN_TEST_SEEN_MOVE_FAIL:-}" = 1 ]; then
+            printf '%s\n' 'Fixture stamp rename failed.' >&2
+            exit 1
+        fi
+        ;;
     */watch-requests/*.json)
         if [ -f "$3" ] && [ ! -e "$4" ] && [ "${3%/*}" = "${4%/*}" ]; then
             printf '%s\n' staged >> "$WATCH_RENAME_LOG"
@@ -81,6 +93,194 @@ esac
 STUB
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
+
+hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' \
+    "$repo/plugins/context-raven/hooks/hooks.json")
+seen_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][1]["hooks"][0]["command"])' \
+    "$repo/plugins/context-raven/hooks/hooks.json")
+
+(
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+    plugin="$repo/plugins/context-raven"
+    export CONTEXT_RAVEN_MIRROR="$work/seen/mirror.json"
+    export XDG_CONFIG_HOME="$work/seen-config"
+    agents="$work/seen/agents"
+    activity="$work/seen/activity"
+    project="$work/Účty \"local\" $(printf 'folder\\\tline')"
+    git init -q "$project"
+    git -C "$project" -c user.name='Test Fixture' -c user.email='test@example.invalid' \
+        -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Activity fixture'
+    git -C "$project" worktree add -q --detach "$work/seen-linked"
+    git clone -q --bare "$project" "$work/seen-bare.git"
+    git -C "$work/seen-bare.git" worktree add -q --detach "$work/seen-bare-linked"
+    mkdir "$project/child" "$work/no-git"
+    ln -s "$project" "$work/seen-link"
+    mkdir -p "$XDG_CONFIG_HOME/context-raven-agent"
+    touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
+    cd "$project/child"
+
+    milliseconds() { python3 -c 'import time; print(time.time_ns() // 1_000_000)'; }
+    check_seen() {
+        python3 - "$1" "$2" "$3" "$4" "$5" "$6" <<'PY'
+import json
+from pathlib import Path
+import stat
+import sys
+import time
+
+label, target, client, manifest, root, start = sys.argv[1:]
+path = Path(target)
+assert path.is_file(), f"FAIL {label}: {path.name} missing"
+seen = json.loads(path.read_text(encoding="utf-8"))
+version = json.loads(Path(manifest).read_text(encoding="utf-8"))["version"]
+assert seen == dict(client=client, pluginVersion=version, lastSeen=seen.get("lastSeen"),
+                    projectRoot=root or None), f"FAIL {label}: fields or values differ: {seen!r}"
+timestamp = seen["lastSeen"]
+assert type(timestamp) is int and int(start) // 1000 * 1000 <= timestamp <= time.time_ns() // 1_000_000, "FAIL seen-timestamp"
+assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-mode"
+PY
+    }
+
+    check_activity() {
+        python3 - "$1" "$2" "$3" <<'PY'
+import json
+from pathlib import Path
+import stat
+import sys
+
+label, target, agent = sys.argv[1:]
+path = Path(target)
+assert path.is_file(), f"FAIL {label}: {path.name} missing"
+record = json.loads(path.read_text(encoding="utf-8"))
+stamp = json.loads(Path(agent).read_text(encoding="utf-8"))
+assert record == {key: stamp[key] for key in ("projectRoot", "lastSeen", "client")}, f"FAIL {label}: {record!r}"
+assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-activity-mode"
+PY
+    }
+
+    equal seen-auto-watch-silent '' "$(CLAUDE_PLUGIN_ROOT="$plugin" sh -c "$hook_command" 2>&1)"
+    [ ! -e "$agents" ] || fail 'seen-auto-watch-blocking'
+    before=$(milliseconds)
+    equal seen-hook-silent '' "$(CLAUDE_PLUGIN_ROOT="$plugin" sh -c "$seen_hook_command" 2>&1)"
+    claude_stamp="$agents/claude-code.json"
+    check_seen seen-session-start "$claude_stamp" claude-code "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+    set -- "$activity/"*.json
+    equal seen-activity-first-file 1 "$#"
+    project_activity=$1
+    check_activity seen-activity-claude "$project_activity" "$claude_stamp"
+    [ ! -e "$OPENER_LOG" ] || fail 'seen-opt-out opened a link'
+    # A guarded non-Claude hook must leave even an existing Claude stamp alone.
+    cp "$claude_stamp" "$work/seen-original"
+    PLUGIN_ROOT="$plugin" CLAUDE_PLUGIN_ROOT="$plugin" sh -c "$seen_hook_command"
+    cmp -s "$work/seen-original" "$claude_stamp" || fail 'seen-guard'
+    equal seen-guard-only-claude claude-code.json "$(ls -A "$agents")"
+
+    cat > "$work/bin/powershell.exe" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" | paste -sd '|' - > "$RAVEN_TEST_POWERSHELL_ARGS"
+STUB
+    chmod +x "$work/bin/powershell.exe"
+    bash_plugin="$work/Git Bash plugin"
+    ln -s "$plugin" "$bash_plugin"
+    OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/seen-powershell-args" \
+        sh -c "$seen_hook_command"
+    equal seen-hook-git-bash "-NoProfile|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
+        "$(cat "$work/seen-powershell-args")"
+
+    before=$(milliseconds)
+    cp "$project_activity" "$work/seen-activity-original"
+    (
+        CODEX_THREAD_ID=test CLAUDECODE=1 PLUGIN_ROOT="$plugin" "$scripts/status.sh" --help >/dev/null
+        cmp -s "$work/seen-activity-original" - <&3 || fail 'seen-activity-atomic'
+    ) 3< "$project_activity"
+    codex_stamp="$agents/codex.json"
+    check_seen seen-codex "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" "$project" "$before"
+    equal seen-activity-same-root "${project_activity##*/}" "$(ls -A "$activity" | paste -sd ',' -)"
+    check_activity seen-activity-last-writer "$project_activity" "$codex_stamp"
+
+    for location in "$project" "$work/seen-link" "$work/seen-linked"; do
+        (
+            cd "$location"
+            rm "$codex_stamp"
+            CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null
+        )
+        check_seen seen-main-worktree "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" "$project" "$before"
+        check_activity seen-activity-main-worktree "$project_activity" "$codex_stamp"
+    done
+    second="$work/second-project"
+    git init -q "$second"
+    cp "$project_activity" "$work/seen-activity-original"
+    (cd "$second" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    set -- "$activity/"*.json
+    equal seen-activity-two-roots 2 "$#"
+    cmp -s "$work/seen-activity-original" "$project_activity" || fail 'seen-activity-first-root-overwritten'
+    for other do
+        [ "$other" = "$project_activity" ] || check_activity seen-activity-second-root "$other" "$codex_stamp"
+    done
+    expected_activity_names=$(ls -A "$activity" | paste -sd ',' -)
+
+    # Keep an open handle to the old stamp while the script publishes the new one.
+    python3 - "$codex_stamp" "$scripts/status.sh" "$work/no-git" <<'PY'
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+target, command, cwd = sys.argv[1:]
+path = Path(target)
+with path.open("rb") as old:
+    previous = old.read()
+    subprocess.run([command, "--help"], cwd=cwd, env=dict(os.environ, CODEX_THREAD_ID="test"),
+                   stdout=subprocess.DEVNULL, check=True)
+    old.seek(0)
+    assert old.read() == previous and os.fstat(old.fileno()).st_ino != path.stat().st_ino, "FAIL seen-atomic"
+assert sorted(p.name for p in path.parent.iterdir()) == ["claude-code.json", "codex.json"], "FAIL seen-cleanup"
+PY
+    check_seen seen-codex-outside-git "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
+    equal seen-activity-outside-git "$expected_activity_names" "$(ls -A "$activity" | paste -sd ',' -)"
+    (cd "$work/seen-bare-linked" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    check_seen seen-bare-linked "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
+    cp "$codex_stamp" "$work/seen-codex-original"
+    code=0
+    output=$(RAVEN_TEST_SEEN_MOVE_FAIL=1 CODEX_THREAD_ID=test "$scripts/status.sh" a b 2>&1) || code=$?
+    equal seen-failed-rename-exit 2 "$code"
+    equal seen-failed-rename-output 'status=unknown root=
+Use an existing directory with a single-line path.' "$output"
+    cmp -s "$work/seen-codex-original" "$codex_stamp" || fail 'seen-failed-rename altered the previous stamp'
+    equal seen-failed-rename-cleanup 2 "$(find "$agents" -type f | wc -l | tr -d ' ')"
+
+    # Antigravity's converted package has its own manifest alongside the skill.
+    agy="$work/.gemini/config/plugins/context-raven"
+    mkdir -p "$agy/skills/context-raven"
+    cp -R "$scripts" "$agy/skills/context-raven/"
+    printf '%s\n' '{"name":"context-raven","version":"18.29.37"}' > "$agy/plugin.json"
+    "$agy/skills/context-raven/scripts/status.sh" --help >/dev/null
+    check_seen seen-antigravity "$agents/antigravity.json" antigravity "$agy/plugin.json" "$project" "$before"
+
+    for script in "$scripts"/*.sh; do
+        rm -f "$agents/unknown.json"
+        before=$(milliseconds)
+        code=0
+        output=$("$script" --help 2>&1) || code=$?
+        check_seen "seen-entry-${script##*/}" "$agents/unknown.json" unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+        mkdir -p "$work/seen-blocked"
+        printf 'file\n' > "$work/seen-blocked/agents"
+        blocked_code=0
+        blocked_output=$(CONTEXT_RAVEN_MIRROR="$work/seen-blocked/mirror.json" "$script" --help 2>&1) || blocked_code=$?
+        equal "seen-failure-exit-${script##*/}" "$code" "$blocked_code"
+        equal "seen-failure-output-${script##*/}" "$output" "$blocked_output"
+    done
+    code=0
+    output=$(CONTEXT_RAVEN_MIRROR="$work/seen-blocked/mirror.json" CLAUDE_PLUGIN_ROOT="$plugin" sh -c "$seen_hook_command" 2>&1) || code=$?
+    equal seen-hook-failure-exit 0 "$code"
+    equal seen-hook-failure-output '' "$output"
+
+    before=$(milliseconds)
+    CONTEXT_RAVEN_MIRROR='' "$scripts/status.sh" --help >/dev/null
+    check_seen seen-default-mirror "$HOME/Library/Application Support/com.contextraven.desktop/agents/unknown.json" \
+        unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+    printf '%s\n' 'PASS seen stamps through the Claude hook, every shell script and the main Git worktree'
+)
 
 for script in "$scripts"/*.sh; do
     sh -n "$script"
@@ -204,10 +404,14 @@ equal watch-linux-no-mirror "$(printf 'xdg-open\n%s' "$expected_url")" "$(cat "$
 [ -z "$(ls -A "$default_requests")" ] || fail 'watch-linux-no-mirror-request'
 rm "$OPENER_LOG"
 rmdir "$requests"
-RAVEN_TEST_KERNEL=Linux "$scripts/watch.sh" "$special" >/dev/null
+missing_data="$work/missing-app"
+git init -q "$work/missing-project"
+(cd "$work/missing-project" && RAVEN_TEST_KERNEL=Linux CONTEXT_RAVEN_MIRROR="$missing_data/mirror.json" \
+    "$scripts/watch.sh" "$special" >/dev/null)
 equal watch-app-missing-opener xdg-open "$(first < "$OPENER_LOG")"
 equal watch-app-missing "$expected_url" "$(sed -n '2p' "$OPENER_LOG")"
-[ ! -e "$requests" ] || fail 'watch-app-missing-request'
+equal seen-app-missing-config 'activity,agents' "$(ls -A "$missing_data" | paste -sd ',' -)"
+[ -d "$missing_data/agents" ] && [ -d "$missing_data/activity" ] || fail 'seen-app-missing-directories'
 rm "$OPENER_LOG"
 note="$work/-test file.md"
 : > "$note"
@@ -361,8 +565,6 @@ check_request auto-enable-before-migration-request "$work/project"
 rm "$requests/"*.json "$OPENER_LOG"
 rmdir "$requests"
 
-hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"])' \
-    "$repo/plugins/context-raven/hooks/hooks.json")
 equal auto-codex-guard '' "$(cd "$work/project" &&
     PLUGIN_ROOT="$repo/plugins/context-raven" CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven" sh -c "$hook_command")"
 [ ! -e "$OPENER_LOG" ] || fail 'auto-codex-guard opened the link'
@@ -371,6 +573,7 @@ config="$XDG_CONFIG_HOME/context-raven-agent"
 equal auto-default 'Sent the project folder to Context Raven.' "$(cd "$work/project" &&
     GIT_COMMON_DIR=./.git RAVEN_TEST_APP_VERSION=0.1.15 \
     PLUGIN_ROOT='' CLAUDE_PLUGIN_ROOT="$repo/plugins/context-raven" sh -c "$hook_command")"
+[ ! -e "$work/agents/claude-code.json" ] || fail 'seen-auto-watch-nested-blocking'
 check_request auto-request "$work/project"
 equal auto-asked-file "$work/project" "$(cat "$config/asked")"
 equal auto-second '' "$(run_hook "$work/project")"
@@ -386,6 +589,40 @@ equal auto-temp-diagnostic 'Sent the project folder to Context Raven.' \
 check_request auto-diagnostic-request "$work/diag"
 rm "$config/auto-watch-diagnostic"
 printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger'
+
+(
+    readme_hook=$(python3 - "$repo/README.md" "$scripts" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+readme, scripts = sys.argv[1:]
+snippet = re.search(r"```json\n(.*?)\n```", Path(readme).read_text(encoding="utf-8"), re.S)[1]
+command = json.loads(snippet)["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+print(command.replace("/absolute/path/to/plugins/context-raven/skills/context-raven/scripts", scripts))
+PY
+    )
+    export XDG_CONFIG_HOME="$work/codex-hook-config"
+    codex_data="$work/codex-hook-data"
+    mkdir "$codex_data"
+    cp "$CONTEXT_RAVEN_MIRROR" "$codex_data/mirror.json"
+    export CONTEXT_RAVEN_MIRROR="$codex_data/mirror.json"
+    export RAVEN_TEST_SEEN_MOVE_LOG="$work/codex-hook-moves"
+    export CODEX_THREAD_ID=test
+    mkdir "$work/codex-hook-project"
+    git init -q "$work/codex-hook-project"
+    cd "$work/codex-hook-project"
+    equal seen-codex-readme-handoff 'Sent the project folder to Context Raven.' "$(sh -c "$readme_hook")"
+    check_request seen-codex-readme-request "$work/codex-hook-project"
+    equal seen-codex-readme-agent-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    equal seen-codex-readme-activity-writes 1 "$(grep -c '/activity/.*\.json$' "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    rm "$RAVEN_TEST_SEEN_MOVE_LOG"
+    touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
+    equal seen-codex-readme-opt-out '' "$(sh -c "$readme_hook")"
+    equal seen-codex-readme-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+)
+printf '%s\n' 'PASS Codex README hook refreshes the agent and project activity once'
 
 python3 "$fixtures/feedback_server.py" "$work/ready" "$work/requests" &
 server_pid=$!

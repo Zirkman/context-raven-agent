@@ -3,6 +3,7 @@
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+[ "${CONTEXT_RAVEN_AUTO_WATCH_HOOK:-}" = 1 ] || raven_write_seen "$script_dir" >/dev/null 2>&1 || :
 
 usage() {
     printf '%s\n' 'Usage: watch.sh [--reveal] [--print-url] [directory]'

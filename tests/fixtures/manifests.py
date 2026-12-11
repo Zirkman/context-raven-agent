@@ -92,9 +92,11 @@ hook_config = read("plugins/context-raven/hooks/hooks.json")
 assert hook_config["modules"] == ["./register.tsx"], "FAIL hook-modules"
 hooks = hook_config["hooks"]
 assert list(hooks) == ["SessionStart"]
-hook = hooks["SessionStart"][0]["hooks"][0]
-assert hook["type"] == "command"
-expected_command = "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then sh \"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/auto-watch.sh\"; fi\nexit 0\n: '\n'@ > $null"
-assert hooks["SessionStart"] == [{"matcher": "startup", "hooks": [{"type": "command", "command": expected_command}]}], "FAIL hook-session-start-changed"
-assert "shell" not in hook, "FAIL hook-default-shell must support native PowerShell"
+auto_group, seen_group = hooks["SessionStart"]
+assert "matcher" not in seen_group, "FAIL seen-hook-startup-only"
+auto_watch, = auto_group["hooks"]
+seen, = seen_group["hooks"]
+assert auto_group == {"matcher": "startup", "hooks": [auto_watch]}, "FAIL hook-session-start-changed"
+assert all(hook["type"] == "command" and "shell" not in hook for hook in (auto_watch, seen)), "FAIL hook-default-shell must support native PowerShell"
+assert not auto_watch.get("async") and seen.get("async") is True, "FAIL seen-hook-not-async"
 print(f"PASS manifest-layout and aligned plugin versions ({next(iter(versions))})")

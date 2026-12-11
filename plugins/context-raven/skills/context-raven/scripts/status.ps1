@@ -120,6 +120,126 @@ function Get-RavenMirrorPath {
     }
 }
 
+function Get-RavenSeenClient ([string] $ScriptDirectory) {
+    if ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) { return 'claude-code' }
+    if ($env:CODEX_THREAD_ID) { return 'codex' }
+    if ("$ScriptDirectory;${env:PLUGIN_ROOT}" -match '[\\/]\.gemini[\\/](config|antigravity-ide)[\\/]plugins[\\/]') {
+        return 'antigravity'
+    }
+    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT) { return 'claude-code' }
+    return 'unknown'
+}
+
+function Invoke-RavenGitQuery ([string] $Git, [string] $Directory, [string] $Arguments) {
+    $start = [Diagnostics.ProcessStartInfo]::new($Git, $Arguments)
+    $start.WorkingDirectory = $Directory
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # Git emits UTF-8 paths, even when PowerShell 5.1's console uses a legacy code page.
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $errors = $process.StandardError.ReadToEndAsync()
+        $output = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        [void] $errors.GetAwaiter().GetResult()
+        if ($process.ExitCode -eq 0) { return ($output -replace '\r?\n\z', '') }
+    } finally { $process.Dispose() }
+}
+
+function Get-RavenGitRoot {
+    $location = Get-Location
+    if ($location.Provider.Name -ne 'FileSystem') { return }
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$git) { return }
+    $directory = $location.ProviderPath
+    $root = Invoke-RavenGitQuery $git.Source $directory 'rev-parse --show-toplevel'
+    if (!$root) { return }
+    # Git and the directory resolver start from the same PowerShell location.
+    $dirs = Invoke-RavenGitQuery $git.Source $directory 'rev-parse --git-dir --git-common-dir'
+    if (!$dirs) { return }
+    $gitDir, $commonDir = $dirs -split '\r?\n'
+    $gitDir = Get-RavenDirectory $gitDir
+    $commonDir = Get-RavenDirectory $commonDir
+    if ($gitDir -cne $commonDir) {
+        $bare = Invoke-RavenGitQuery $git.Source $commonDir '--git-dir=. rev-parse --is-bare-repository'
+        if ($bare -cne 'false') { return }
+        $root = [IO.Path]::GetDirectoryName($commonDir)
+    }
+    if ($root) { Get-RavenDirectory $root }
+}
+
+function Write-RavenSeenFile ([string] $Directory, [string] $Name, [hashtable] $Record) {
+    $tempFile = $null
+    try {
+        $json = $Record | ConvertTo-Json -Compress -ErrorAction Stop
+        [void] [IO.Directory]::CreateDirectory($Directory)
+        $file = Join-Path $Directory "$Name.json"
+        $staged = Join-Path $Directory ('.seen.' + [Guid]::NewGuid().ToString())
+        $stream = [IO.File]::Open($staged, [IO.FileMode]::CreateNew)
+        $tempFile = $staged
+        $stream.Dispose()
+        $acl = [Security.AccessControl.FileSecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+        Set-Acl -LiteralPath $tempFile -AclObject $acl -ErrorAction Stop
+        [IO.File]::WriteAllText($tempFile, $json)
+        if ([IO.File].GetMethod('Move', [type[]] @([string], [string], [bool]))) {
+            [IO.File]::Move($tempFile, $file, $true)
+        } else {
+            # Windows PowerShell 5.1 uses MoveFileEx via VisualBasic to preserve the staged ACL.
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($tempFile, $file, $true)
+        }
+    } catch { }
+    finally {
+        if ($tempFile) { try { [IO.File]::Delete($tempFile) } catch { } }
+    }
+}
+
+function Write-RavenSeen ([string] $ScriptDirectory) {
+    try {
+        $mirror = Get-RavenMirrorPath
+        if (!$mirror) { return }
+        $mirror = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirror)
+        $dataDirectory = [IO.Path]::GetDirectoryName($mirror)
+        $client = Get-RavenSeenClient $ScriptDirectory
+        $plugin = Join-Path $ScriptDirectory '../../..'
+        $paths = switch ($client) {
+            'codex' { '.codex-plugin/plugin.json'; '.claude-plugin/plugin.json' }
+            'antigravity' { 'plugin.json'; '.claude-plugin/plugin.json' }
+            default { '.claude-plugin/plugin.json'; '.codex-plugin/plugin.json' }
+        }
+        $manifest = Join-Path $plugin $paths[0]
+        if (![IO.File]::Exists($manifest)) { $manifest = Join-Path $plugin $paths[1] }
+        $version = ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop).version
+        if ($version -isnot [string] -or $version -cnotmatch '\A\d+\.\d+\.\d+([-+][A-Za-z0-9.+-]+)?\z') { return }
+        $projectRoot = $null
+        try { $projectRoot = Get-RavenGitRoot } catch { }
+        $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
+            client = $client
+            pluginVersion = $version
+            lastSeen = $lastSeen
+            projectRoot = $projectRoot
+        }
+        if ($projectRoot) {
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try {
+                $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectRoot))).Replace('-', '')
+            } finally { $hash.Dispose() }
+            Write-RavenSeenFile (Join-Path $dataDirectory 'activity') $id @{
+                projectRoot = $projectRoot
+                lastSeen = $lastSeen
+                client = $client
+            }
+        }
+    } catch { }
+}
+
 function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
     if (!(Get-RavenExecutable)) {
         Set-RavenAppMarker Remove
@@ -153,6 +273,9 @@ function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
 
 # The desktop commands dot-source these functions.
 if ($MyInvocation.InvocationName -eq '.') { return }
+
+Write-RavenSeen $PSScriptRoot *> $null
+if ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }
 
 if ($args.Count -eq 1 -and $args[0] -eq '--help') {
     'Usage: status.ps1 [--cached] [directory]'

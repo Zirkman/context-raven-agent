@@ -3,6 +3,7 @@
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+raven_write_seen "$script_dir" >/dev/null 2>&1 || :
 
 usage() {
     printf '%s\n' 'Usage: feedback.sh --message <text> --email <address> [--image <file>]… [--yes]'

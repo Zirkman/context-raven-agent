@@ -11,10 +11,16 @@ foreach ($file in Get-ChildItem -LiteralPath $scripts -Filter '*.ps1') {
 }
 'PASS PowerShell script syntax'
 $hookFile = Join-Path $scripts '../../../hooks/hooks.json'
-$hook = (Get-Content -LiteralPath $hookFile -Raw | ConvertFrom-Json).hooks.SessionStart[0].hooks[0]
-$hookOutput = @(& ([scriptblock]::Create($hook.command)) 2>&1)
-if ($hookOutput.Count) { throw 'FAIL Claude SessionStart must be silent in PowerShell' }
-'PASS Claude hook is silent in PowerShell'
+$sessionStart = (Get-Content -LiteralPath $hookFile -Raw | ConvertFrom-Json).hooks.SessionStart
+$hooks = @($sessionStart[0].hooks[0], $sessionStart[1].hooks[0])
+$hookOutput = @(& ([scriptblock]::Create($hooks[0].command)) 2>&1)
+if ($hookOutput.Count) { throw 'FAIL Claude SessionStart auto-watch must be silent in PowerShell' }
+'PASS Claude auto-watch hook is silent in PowerShell'
+$hook = $hooks[1]
+[void] [scriptblock]::Create($hook.command)
+$gitBash = [regex]::Match($hook.command,
+    '(?m)^\s*Windows_NT\) powershell\.exe (-NoProfile) (-File) "(\$scripts/status\.ps1)" (--session-start) >/dev/null 2>&1 ;;$')
+if (!$gitBash.Success) { throw 'FAIL windows-seen-hook-git-bash command' }
 if ($env:OS -ne 'Windows_NT') {
     'SKIP PowerShell Windows runtime (requires Windows)'
     exit 0
@@ -24,6 +30,206 @@ $fixtureState = @{}
 
 function Assert-Equal ($Label, $Expected, $Actual) {
     if ($Actual -cne $Expected) { throw "FAIL ${Label}: expected <$Expected>, got <$Actual>" }
+}
+
+function Assert-Seen ($Label, $Path, $Client, $Manifest, $Root, $Started) {
+    Assert-Equal "$Label-exists" $true ([IO.File]::Exists($Path))
+    $stamp = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    Assert-Equal "$Label-keys" 'client,lastSeen,pluginVersion,projectRoot' (($stamp.PSObject.Properties.Name | Sort-Object) -join ',')
+    Assert-Equal "$Label-client" $Client $stamp.client
+    Assert-Equal "$Label-version" (([IO.File]::ReadAllText($Manifest) | ConvertFrom-Json).version) $stamp.pluginVersion
+    Assert-Equal "$Label-root" $Root $stamp.projectRoot
+    if (($stamp.lastSeen -isnot [long] -and $stamp.lastSeen -isnot [int]) -or
+        $stamp.lastSeen -lt $Started -or $stamp.lastSeen -gt [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+        throw 'FAIL windows-seen-timestamp'
+    }
+    Assert-PrivateSeenFile $Path
+}
+
+function Assert-PrivateSeenFile ($Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user -or
+        $rules[0].FileSystemRights -ne 'FullControl' -or $rules[0].AccessControlType -ne 'Allow') {
+        throw 'FAIL windows-seen-mode'
+    }
+}
+
+function Assert-Activity ($Label, $Path, $Agent) {
+    Assert-Equal "$Label-exists" $true ([IO.File]::Exists($Path))
+    $record = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $stamp = [IO.File]::ReadAllText($Agent) | ConvertFrom-Json
+    Assert-Equal "$Label-keys" 'client,lastSeen,projectRoot' (($record.PSObject.Properties.Name | Sort-Object) -join ',')
+    Assert-Equal "$Label-client" $stamp.client $record.client
+    Assert-Equal "$Label-root" $stamp.projectRoot $record.projectRoot
+    Assert-Equal "$Label-time" $stamp.lastSeen $record.lastSeen
+    Assert-PrivateSeenFile $Path
+}
+
+function Test-Seen ($Work) {
+    $envNames = @('CLAUDE_PLUGIN_ROOT', 'CLAUDECODE', 'PLUGIN_ROOT', 'CODEX_THREAD_ID', 'CONTEXT_RAVEN_MIRROR',
+        'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
+    $saved = @{}
+    foreach ($name in $envNames) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    Push-Location $Work
+    try {
+        $plugin = [IO.Path]::GetFullPath((Join-Path $scripts '../../..'))
+        $claudeManifest = Join-Path $plugin '.claude-plugin/plugin.json'
+        $codexManifest = Join-Path $plugin '.codex-plugin/plugin.json'
+        $project = Join-Path $Work (([char]0xDA).ToString() + 'cty seen')
+        [void] [IO.Directory]::CreateDirectory((Join-Path $project 'child'))
+        & git.exe init -q $project
+        if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-git' }
+        & git.exe -C $project -c 'user.name=Test Fixture' -c 'user.email=test@example.invalid' `
+            -c "core.hooksPath=$Work/empty-git-hooks" -c 'commit.gpgsign=false' commit -q --allow-empty -m 'Activity fixture'
+        if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-commit' }
+        $linked = Join-Path $Work 'seen-linked'
+        & git.exe -C $project worktree add -q --detach $linked
+        if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-worktree' }
+        $alias = Join-Path $Work 'seen-junction'
+        [void] (New-Item -ItemType Junction -Path $alias -Target $project)
+        Set-Location (Join-Path $project 'child')
+        $data = Join-Path $Work 'seen-data'
+        $agents = Join-Path $data 'agents'
+        $activity = Join-Path $data 'activity'
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
+        $env:CLAUDE_PLUGIN_ROOT = $plugin
+        $command = [scriptblock]::Create($hook.command)
+        $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $output = @(& $command 2>&1)
+        Assert-Equal windows-seen-hook-output 0 $output.Count
+        $claude = Join-Path $agents 'claude-code.json'
+        Assert-Seen windows-seen-session-start $claude claude-code $claudeManifest $project $started
+        $records = [IO.Directory]::GetFileSystemEntries($activity)
+        Assert-Equal windows-seen-activity-first-file 1 $records.Length
+        $projectActivity = $records[0]
+        Assert-Activity windows-seen-activity-claude $projectActivity $claude
+
+        # The POSIX suite evaluates the entire Git-Bash command. Run its captured PowerShell arguments here.
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $Work 'seen-git-bash/mirror.json'
+        $bashArgs = @($gitBash.Groups[1].Value, $gitBash.Groups[2].Value,
+            $gitBash.Groups[3].Value.Replace('$scripts', $scripts), $gitBash.Groups[4].Value)
+        $output = @(& powershell.exe @bashArgs 2>&1)
+        Assert-Equal windows-seen-hook-git-bash-exit 0 $LASTEXITCODE
+        Assert-Equal windows-seen-hook-git-bash-output 0 $output.Count
+        Assert-Seen windows-seen-hook-git-bash (Join-Path $Work 'seen-git-bash/agents/claude-code.json') `
+            claude-code $claudeManifest $project $started
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
+
+        $old = [IO.File]::ReadAllText($claude)
+        $env:PLUGIN_ROOT = $plugin
+        $output = @(& $command 2>&1)
+        Assert-Equal windows-seen-hook-guard-output 0 $output.Count
+        Assert-Equal windows-seen-hook-guard $old ([IO.File]::ReadAllText($claude))
+        Assert-Equal windows-seen-hook-guard-only-claude 1 ([IO.Directory]::GetFileSystemEntries($agents)).Length
+        $env:CLAUDECODE = '1'
+        $env:CODEX_THREAD_ID = 'fixture'
+        $statusScript = Join-Path $scripts 'status.ps1'
+        $activityLink = Join-Path $Work 'seen-original-activity.json'
+        $oldActivity = [IO.File]::ReadAllText($projectActivity)
+        [void] (New-Item -ItemType HardLink -Path $activityLink -Value $projectActivity)
+        & $statusScript --help | Out-Null
+        $codex = Join-Path $agents 'codex.json'
+        Assert-Seen windows-seen-codex $codex codex $codexManifest $project $started
+        Assert-Equal windows-seen-activity-atomic $oldActivity ([IO.File]::ReadAllText($activityLink))
+        Assert-Equal windows-seen-activity-same-root $projectActivity ([IO.Directory]::GetFileSystemEntries($activity) -join ',')
+        Assert-Activity windows-seen-activity-last-writer $projectActivity $codex
+        foreach ($location in @($project, $alias, $linked)) {
+            Set-Location $location
+            [IO.File]::Delete($codex)
+            & $statusScript --help | Out-Null
+            Assert-Seen windows-seen-main-worktree $codex codex $codexManifest $project $started
+            Assert-Activity windows-seen-activity-main-worktree $projectActivity $codex
+        }
+        [IO.Directory]::Delete($alias)
+
+        $second = Join-Path $Work 'second-project'
+        & git.exe init -q $second
+        if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-second-root' }
+        Set-Location $second
+        $oldActivity = [IO.File]::ReadAllText($projectActivity)
+        & $statusScript --help | Out-Null
+        $records = [IO.Directory]::GetFileSystemEntries($activity)
+        Assert-Equal windows-seen-activity-two-roots 2 $records.Length
+        Assert-Equal windows-seen-activity-first-root $oldActivity ([IO.File]::ReadAllText($projectActivity))
+        $secondActivity = $records | Where-Object { $_ -cne $projectActivity }
+        Assert-Activity windows-seen-activity-second-root $secondActivity $codex
+
+        $old = [IO.File]::ReadAllText($codex)
+        # A hard link tracks the original bytes without denying replacement of the destination.
+        $hardLink = Join-Path $Work 'seen-original.json'
+        [void] (New-Item -ItemType HardLink -Path $hardLink -Value $codex)
+        Set-Location $Work
+        & $statusScript --help | Out-Null
+        Assert-Equal windows-seen-atomic $old ([IO.File]::ReadAllText($hardLink))
+        Assert-Seen windows-seen-null $codex codex $codexManifest $null $started
+        Assert-Equal windows-seen-activity-outside-git 2 ([IO.Directory]::GetFileSystemEntries($activity)).Length
+        Assert-Equal windows-seen-cleanup 2 ([IO.Directory]::GetFileSystemEntries($agents)).Length
+
+        Set-Location $project
+        & $statusScript --help | Out-Null
+        Assert-Seen windows-seen-before-non-filesystem $codex codex $codexManifest $project $started
+        Set-Location Env:
+        & $statusScript --help | Out-Null
+        Assert-Seen windows-seen-non-filesystem $codex codex $codexManifest $null $started
+
+        # A reader without delete sharing makes the real Windows rename fail.
+        Set-Location $project
+        $old = [IO.File]::ReadAllText($codex)
+        $reader = [IO.File]::Open($codex, 'Open', 'Read', 'Read')
+        try {
+            $output = @(& $statusScript a b 2>&1)
+            Assert-Equal windows-seen-failed-rename-exit 2 $LASTEXITCODE
+            Assert-Equal windows-seen-failed-rename-output "status=unknown root=`nUse an existing directory with a single-line path." ($output -join "`n")
+            Assert-Equal windows-seen-failed-rename-previous $old ([IO.File]::ReadAllText($codex))
+            Assert-Equal windows-seen-failed-rename-cleanup 2 ([IO.Directory]::GetFileSystemEntries($agents)).Length
+        } finally { $reader.Dispose() }
+
+        $env:CLAUDE_PLUGIN_ROOT = $null
+        $env:CLAUDECODE = $null
+        $env:PLUGIN_ROOT = $null
+        $env:CODEX_THREAD_ID = $null
+        $agy = Join-Path $Work '.gemini/config/plugins/context-raven'
+        $agySkill = Join-Path $agy 'skills/context-raven'
+        [void] [IO.Directory]::CreateDirectory($agySkill)
+        Copy-Item -LiteralPath $scripts -Destination $agySkill -Recurse
+        $agyManifest = Join-Path $agy 'plugin.json'
+        [IO.File]::WriteAllText($agyManifest, '{"name":"context-raven","version":"18.29.37"}')
+        & "$agySkill/scripts/status.ps1" --help | Out-Null
+        Assert-Seen windows-seen-antigravity (Join-Path $agents 'antigravity.json') antigravity $agyManifest $project $started
+
+        $blocked = Join-Path $Work 'seen-blocked'
+        [void] [IO.Directory]::CreateDirectory($blocked)
+        [IO.File]::WriteAllText((Join-Path $blocked 'agents'), 'blocks directory creation')
+        $unknown = Join-Path $agents 'unknown.json'
+        foreach ($script in Get-ChildItem -LiteralPath $scripts -Filter '*.ps1') {
+            [IO.File]::Delete($unknown)
+            $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
+            $output = @(& $script.FullName --help 2>&1)
+            Assert-Equal "windows-seen-entry-exit-$($script.Name)" 0 $LASTEXITCODE
+            Assert-Seen "windows-seen-entry-$($script.Name)" $unknown unknown $claudeManifest $project $started
+            $env:CONTEXT_RAVEN_MIRROR = Join-Path $blocked 'mirror.json'
+            $blockedOutput = @(& $script.FullName --help 2>&1)
+            Assert-Equal "windows-seen-failure-exit-$($script.Name)" 0 $LASTEXITCODE
+            Assert-Equal "windows-seen-failure-output-$($script.Name)" ($output -join "`n") ($blockedOutput -join "`n")
+        }
+        $env:CLAUDE_PLUGIN_ROOT = $plugin
+        $output = @(& $command 2>&1)
+        Assert-Equal windows-seen-hook-failure-output 0 $output.Count
+        $env:CLAUDE_PLUGIN_ROOT = $null
+        $env:CONTEXT_RAVEN_MIRROR = $null
+        & $statusScript --help | Out-Null
+        $defaultStamp = Join-Path $env:APPDATA 'com.contextraven.desktop/agents/unknown.json'
+        Assert-Seen windows-seen-default $defaultStamp unknown $claudeManifest $project $started
+        'PASS seen stamps through the Claude hook and every PowerShell script'
+    } finally {
+        Pop-Location
+        foreach ($name in $envNames) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+    }
 }
 
 # Report only the local test registry state and capture the process handoff.
@@ -208,6 +414,7 @@ try {
     $fixtureState.installerExit = 0
     $fixtureState.installerProcess = $null
     $env:APPDATA = Join-Path $work 'appdata'
+    Test-Seen $work
     $marker = Join-Path $env:APPDATA 'context-raven-agent/app-installed'
     $declineCommands = @{}
     foreach ($row in Get-Content -LiteralPath (Join-Path $scripts '../SKILL.md')) {
@@ -329,10 +536,17 @@ try {
     $env:CONTEXT_RAVEN_MIRROR = Join-Path $missingData 'mirror.json'
     $fixtureState.installed = $false
     $handoffs = $fixtureState.handoffs.Count
-    & "$scripts/watch.ps1" $special | Out-Null
+    $missingProject = Join-Path $work 'missing-project'
+    & git.exe init -q $missingProject
+    if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-missing-app' }
+    Push-Location $missingProject
+    try { & "$scripts/watch.ps1" $special | Out-Null }
+    finally { Pop-Location }
     Assert-Equal windows-watch-app-missing-handoffs ($handoffs + 1) $fixtureState.handoffs.Count
     Assert-Equal windows-watch-app-missing $url $fixtureState.watch.Url
-    Assert-Equal windows-watch-app-missing-request $false ([IO.Directory]::Exists($missingData))
+    $created = Get-ChildItem -LiteralPath $missingData -Force | Sort-Object Name
+    Assert-Equal windows-seen-app-missing-config 'activity,agents' ($created.Name -join ',')
+    Assert-Equal windows-seen-app-missing-directories 2 @($created | Where-Object { $_.PSIsContainer }).Count
     $fixtureState.installed = $true
     $env:CONTEXT_RAVEN_MIRROR = $savedMirror
 

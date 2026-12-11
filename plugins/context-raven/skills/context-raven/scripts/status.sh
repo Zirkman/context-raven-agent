@@ -26,6 +26,26 @@ raven_dir() (
     printf '%s\n' "$physical"
 )
 
+raven_git_dirs() {
+    common_dir=$(git rev-parse --git-common-dir && printf '.') || return 1
+    common_dir=$(raven_dir "${common_dir%"$raven_nl".}") || return 1
+    git_dir=$(raven_dir "$1")
+}
+
+raven_git_root() (
+    if [ "${1-}" = --main-worktree ]; then
+        git_dir=$(git rev-parse --git-dir && printf '.') || exit 1
+        raven_git_dirs "${git_dir%"$raven_nl".}" || exit 1
+        if [ "$git_dir" != "$common_dir" ]; then
+            [ "$(git --git-dir="$common_dir" rev-parse --is-bare-repository)" = false ] || exit 1
+            raven_dir "$common_dir/.."
+            exit
+        fi
+    fi
+    root=$(git rev-parse --show-toplevel && printf '.') || exit 1
+    raven_dir "${root%"$raven_nl".}"
+)
+
 raven_watchable_dir() {
     home=$(raven_dir "$HOME" 2>/dev/null) || home=$HOME
     case "$1" in
@@ -167,7 +187,8 @@ raven_json() {
                 if (scope == "installer-manifest" && key == "platforms") child = "platforms"
                 if (scope == "platforms" && key == dir) child = "artifact"
                 if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
-                if (child != "" && mode == "installer-manifest" && seen[child]++) return 0
+                if (scope == "plugin-manifest" && key == "version") child = "artifact-version"
+                if (child != "" && (mode == "installer-manifest" || mode == "plugin-manifest") && seen[child]++) return 0
                 if (!value(child, depth + 1)) return 0
                 if (take("}")) return scope != "folder" || has_path
             } while (take(","))
@@ -188,7 +209,7 @@ raven_json() {
             c = substr(json, pos, 1)
             if (scope == "mirror" || scope == "folder" || scope == "feedback")
                 return take("{") && object_value(scope, depth)
-            if (scope == "installer-manifest" || scope == "platforms" || scope == "artifact")
+            if (scope == "installer-manifest" || scope == "plugin-manifest" || scope == "platforms" || scope == "artifact")
                 return take("{") && object_value(scope, depth)
             if (scope ~ /^artifact-/ && scope != "artifact-size") {
                 s = string_value()
@@ -250,6 +271,9 @@ raven_json() {
                     !("artifact-size" in manifest) || !("artifact-version" in manifest)) exit 1
                 printf "%s %s %s %s\n", manifest["artifact-url"], tolower(manifest["artifact-sha256"]),
                     manifest["artifact-size"], manifest["artifact-version"]
+            } else if (mode == "plugin-manifest") {
+                if (!("artifact-version" in manifest)) exit 1
+                print manifest["artifact-version"]
             } else {
                 if (message != "") print message
                 else if (success) print "Feedback sent."
@@ -258,6 +282,84 @@ raven_json() {
         }
     '
 }
+
+raven_seen_client() {
+    # PLUGIN_ROOT is shared by non-Claude plugin hosts. The hook uses the same veto.
+    if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
+        printf '%s\n' claude-code
+    elif [ -n "${CODEX_THREAD_ID:-}" ]; then
+        printf '%s\n' codex
+    else
+        case "$1:${PLUGIN_ROOT:-}" in
+            */.gemini/config/plugins/*|*/.gemini/antigravity-ide/plugins/*) printf '%s\n' antigravity ;;
+            *)
+                if [ -n "${CLAUDECODE:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
+                    printf '%s\n' claude-code
+                else
+                    printf '%s\n' unknown
+                fi
+                ;;
+        esac
+    fi
+}
+
+raven_write_seen_file() (
+    umask 077
+    mkdir -p -- "$1" || exit 1
+    file="$1/$2.json"
+    [ ! -d "$file" ] || exit 1
+    tmp=$(mktemp "$1/.seen.XXXXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' 0
+    trap 'exit 1' 1 2 15
+    printf '%s\n' "$3" > "$tmp" && mv -f -- "$tmp" "$file"
+)
+
+raven_write_seen() (
+    mirror=$(raven_mirror_path)
+    [ -n "$mirror" ] || exit 1
+    data_dir=$(dirname -- "$mirror") || exit 1
+    agents="$data_dir/agents"
+    client=$(raven_seen_client "$1")
+    plugin="$1/../../.."
+    case "$client" in
+        codex) manifest=.codex-plugin/plugin.json; fallback=.claude-plugin/plugin.json ;;
+        antigravity) manifest=plugin.json; fallback=.claude-plugin/plugin.json ;;
+        *) manifest=.claude-plugin/plugin.json; fallback=.codex-plugin/plugin.json ;;
+    esac
+    [ -f "$plugin/$manifest" ] || manifest=$fallback
+    [ -f "$plugin/$manifest" ] || exit 1
+    version=$(raven_json plugin-manifest < "$plugin/$manifest") || exit 1
+
+    root=$(raven_git_root --main-worktree) || root=
+    seen=$(date +%s)000 || exit 1
+    case "$seen" in ''|*[!0-9]*) exit 1 ;; esac
+
+    root_json=$(LC_ALL=C RAVEN_PROJECT_ROOT=$root awk '
+        BEGIN {
+            root = ENVIRON["RAVEN_PROJECT_ROOT"]
+            if (root == "") { print "null"; exit }
+            printf "\""
+            for (i = 1; i < 32; i++) control[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            for (i = 1; i <= length(root); i++) {
+                char = substr(root, i, 1)
+                if (char == "\"" || char == "\\") printf "\\%s", char
+                else if (char in control) printf "%s", control[char]
+                else printf "%s", char
+            }
+            print "\""
+        }
+    ') || exit 1
+    result=0
+    raven_write_seen_file "$agents" "$client" \
+        "{\"client\":\"$client\",\"pluginVersion\":\"$version\",\"lastSeen\":$seen,\"projectRoot\":$root_json}" || result=1
+    if [ -n "$root" ]; then
+        checksum=$(printf '%s' "$root" | cksum) || exit 1
+        id="${checksum%% *}-${checksum##* }"
+        raven_write_seen_file "$data_dir/activity" "$id" \
+            "{\"projectRoot\":$root_json,\"lastSeen\":$seen,\"client\":\"$client\"}" || result=1
+    fi
+    exit "$result"
+)
 
 raven_status_main() {
     cached=false
@@ -293,4 +395,11 @@ raven_status_main() {
 }
 
 # The other desktop commands source these helpers without running status.
-case ${0##*/} in status.sh) raven_status_main "$@" ;; esac
+case ${0##*/} in
+    status.sh)
+        script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || script_dir=
+        if [ -n "$script_dir" ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi
+        if [ "$#" -eq 1 ] && [ "$1" = --session-start ]; then exit 0; fi
+        raven_status_main "$@"
+        ;;
+esac

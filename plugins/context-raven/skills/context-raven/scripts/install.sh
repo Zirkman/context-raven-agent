@@ -1,5 +1,12 @@
 #!/bin/sh
 
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || script_dir=
+if [ -n "$script_dir" ]; then
+    # shellcheck source=status.sh
+    . "$script_dir/status.sh"
+    raven_write_seen "$script_dir" >/dev/null 2>&1 || :
+fi
+
 readonly bundle_id='com.contextraven.desktop'
 readonly team_id='6KQHA9L45G'
 signing_requirement="anchor apple generic and identifier \"$bundle_id\" and certificate leaf[subject.OU] = \"$team_id\""
@@ -16,9 +23,7 @@ refuse() {
 }
 
 [ "$#" -eq 1 ] && [ "$1" = --yes ] || refuse consent
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || refuse setup
-# shellcheck source=status.sh
-. "$script_dir/status.sh"
+[ -n "$script_dir" ] || refuse setup
 
 kernel=${CONTEXT_RAVEN_UNAME_S:-$(uname -s)}
 machine=${CONTEXT_RAVEN_UNAME_M:-$(uname -m)}

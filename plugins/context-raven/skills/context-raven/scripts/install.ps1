@@ -1,4 +1,5 @@
 . "$PSScriptRoot/status.ps1"
+Write-RavenSeen $PSScriptRoot *> $null
 
 if ($args.Count -eq 1 -and $args[0] -ceq '--help') {
     'Usage: install.ps1 --yes (after explicit consent)'
