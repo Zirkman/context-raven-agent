@@ -44,7 +44,7 @@ function mount(id, labels, widgetState, texts = {}, {withShim = true} = {}) {
   deliver({id: 1, result: {}});
   const deliverOffer = (offerId, labels, texts = {}) =>
     deliver({method: 'ui/notifications/tool-result', params: {_meta: {offerId, ...(labels ? {labels} : {label: offerId}), ...texts}}});
-  deliverOffer(id, labels, texts);
+  if (id !== undefined) deliverOffer(id, labels, texts);
   function advance(ms) {
     const until = now + ms;
     while (timers.size) {
@@ -105,6 +105,28 @@ assert.equal(second.elements['.row'].hidden, false);
 assert.equal(second.calls().length, 0);
 
 const labels = ['Správa', 'Rozpočet', 'Harmonogram'];
+const antigravity = mount(undefined, undefined, undefined, {}, {withShim: false});
+const structuredOffer = {offerId: 'structured', labels, heading: 'Pozri:', hide: 'Skryť'};
+antigravity.deliver({method: 'ui/notifications/tool-result', params: {structuredContent: structuredOffer}});
+assert.deepEqual(visible(antigravity), labels, 'Render an offer from structuredContent alone');
+assert.equal(antigravity.heading.textContent, 'Pozri:');
+assert.equal(antigravity.elements['#hide'].textContent, 'Skryť');
+const antigravityStatus = antigravity.calls().at(-1);
+assert.equal(antigravityStatus.params.name, 'offer_status');
+assert.equal(antigravityStatus.params.arguments.id, 'structured');
+replyStatus(antigravity, antigravityStatus, {opened: []});
+assert.equal(antigravity.elements['.row'].hidden, false);
+const antigravityOpen = request(antigravity, 1);
+assert.equal(antigravityOpen.params.arguments.id, 'structured');
+assert.equal(antigravityOpen.params.arguments.index, 1);
+
+const both = mount();
+both.deliver({method: 'ui/notifications/tool-result', params: {
+  _meta: {offerId: 'meta', labels: ['Metadata']}, structuredContent: structuredOffer,
+}});
+assert.deepEqual(visible(both), ['Metadata'], 'Prefer an offer in _meta when both fields are present');
+assert.equal(request(both, 0).params.arguments.id, 'meta');
+
 const group = mount('group', labels);
 const middle = request(group, 1);
 assert.equal(middle.params.arguments.index, 1);
@@ -225,12 +247,12 @@ assert.equal(stalled.elements['#status'].hidden, true);
 stalled.advance(1);
 assert(stalled.buttons.every(button => !button.disabled));
 assert.equal(stalled.elements['#hide'].disabled, false);
-assert.equal(stalled.elements['#status'].textContent, 'No answer from Codex. Try again.');
+assert.equal(stalled.elements['#status'].textContent, 'No answer. Try again.');
 assert.equal(stalled.elements['#status'].hidden, false);
 assert.equal(stalled.openai.widgetState.opening, false);
 stalled.deliver({id: stalledOpen.id, result: {isError: false}});
 assert.deepEqual(visible(stalled), labels);
-assert.equal(stalled.elements['#status'].textContent, 'No answer from Codex. Try again.');
+assert.equal(stalled.elements['#status'].textContent, 'No answer. Try again.');
 const restarted = request(stalled, 1);
 stalled.deliver({id: stalledOpen.id, result: {isError: false}});
 assert.deepEqual(visible(stalled), labels);
@@ -251,7 +273,7 @@ stalledRestore.advance(15_000);
 assert.equal(stalledRestore.elements['.row'].hidden, false);
 assert(stalledRestore.buttons.every(button => !button.disabled));
 assert.equal(stalledRestore.elements['#hide'].disabled, false);
-assert.equal(stalledRestore.elements['#status'].textContent, 'No answer from Codex. Try again.');
+assert.equal(stalledRestore.elements['#status'].textContent, 'No answer. Try again.');
 
 function showWithoutShim() {
   const card = mount('no-shim', labels, undefined, {}, {withShim: false});

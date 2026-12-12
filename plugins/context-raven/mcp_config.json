@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "raven_local": {
+      "command": "/usr/bin/perl",
+      "args": ["${PLUGIN_ROOT}/codex-offer/server.pl"],
+      "disabled": true,
+      "env": {
+        "CONTEXT_RAVEN_SEEN_CLIENT": "antigravity"
+      }
+    }
+  }
+}

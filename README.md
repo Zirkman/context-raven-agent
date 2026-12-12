@@ -108,6 +108,10 @@ The server keeps the target on this Mac until you hide the offer or the tool con
 - If a symlink replaces the path after the server checks it, the opener can follow that link on this Mac.
 - The server answers `initialize` with MCP protocol version `2025-11-25`.
 
+## Offer Markdown in Antigravity
+
+In the Antigravity desktop app on macOS, the agent offers Markdown files in the same card as in Codex (checked with the server switched on). The card server ships disabled until it is checked on Windows, where macOS's Perl is absent.
+
 ## Add project folders
 
 When adding a folder, the plugin writes the absolute path and timestamp

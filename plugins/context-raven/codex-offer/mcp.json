@@ -6,7 +6,10 @@
         "server.pl"
       ],
       "enabled": false,
-      "cwd": "./codex-offer"
+      "cwd": "./codex-offer",
+      "env": {
+        "CONTEXT_RAVEN_SEEN_CLIENT": "codex"
+      }
     }
   }
 }
