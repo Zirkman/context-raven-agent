@@ -121,6 +121,10 @@ function Get-RavenMirrorPath {
 }
 
 function Get-RavenSeenClient ([string] $ScriptDirectory) {
+    # A Codex or Antigravity hook names its client, as in status.sh (raven_seen_client): both hosts
+    # set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT, and Codex sets no thread ID before a session has one.
+    if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'codex') { return 'codex' }
+    if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'antigravity') { return 'antigravity' }
     if ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) { return 'claude-code' }
     if ($env:CODEX_THREAD_ID) { return 'codex' }
     if ("$ScriptDirectory;${env:PLUGIN_ROOT}" -match '[\\/]\.gemini[\\/](config|antigravity-ide)[\\/]plugins[\\/]') {
