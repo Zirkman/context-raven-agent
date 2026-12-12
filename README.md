@@ -110,7 +110,7 @@ The server keeps the target on this Mac until you hide the offer or the tool con
 
 ## Offer Markdown in Antigravity
 
-The local card server ships disabled. How to enable it still needs a live check.
+In the Antigravity desktop app on macOS, the agent offers Markdown files in the same card as in Codex (checked with the server switched on). The card server ships disabled until it is checked on Windows, where macOS's Perl is absent.
 
 ## Add project folders
 
