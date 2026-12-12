@@ -339,6 +339,9 @@ function Test-Seen ($Work) {
         [IO.File]::WriteAllText((Join-Path $blocked 'agents'), 'blocks directory creation')
         $unknown = Join-Path $agents 'unknown.json'
         foreach ($script in Get-ChildItem -LiteralPath $scripts -Filter '*.ps1') {
+            # Preferences have their own check that the config contains only the mirror and preference file
+            # (the same exception as tests/run.sh).
+            if ($script.Name -eq 'open-preferences.ps1') { continue }
             [IO.File]::Delete($unknown)
             $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
             $output = @(& $script.FullName --help 2>&1)
@@ -736,22 +739,24 @@ try {
         @{ version = '0.1.13'; platforms = @{ 'windows-x86_64' = $Entry } } |
             ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fixtureState.manifestPath -Encoding UTF8
     }
+    # Install handoffs are counted from here: earlier blocks open files and watch links.
+    $installBase = $fixtureState.handoffs.Count
     Write-InstallFixture $artifact
     $output = @(& "$scripts/install.ps1")
-    Assert-InstallRefusal windows-install-consent 'result=refused reason=consent' $LASTEXITCODE $output 2 0 0
+    Assert-InstallRefusal windows-install-consent 'result=refused reason=consent' $LASTEXITCODE $output ($installBase + 0) 0 0
     $env:CONTEXT_RAVEN_TEST = $null
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-local-manifest 'result=refused reason=host' $LASTEXITCODE $output 2 0 0
+    Assert-InstallRefusal windows-install-local-manifest 'result=refused reason=host' $LASTEXITCODE $output ($installBase + 0) 0 0
     $env:CONTEXT_RAVEN_MANIFEST_URL = 'https://downloads.contextraven.com/desktop/downloads.json'
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-local-artifact 'result=refused reason=host' $LASTEXITCODE $output 2 0 1
+    Assert-InstallRefusal windows-install-local-artifact 'result=refused reason=host' $LASTEXITCODE $output ($installBase + 0) 0 1
     $fixtureState.downloadAttempts = 0
     $env:CONTEXT_RAVEN_MANIFEST_URL = ([uri] $fixtureState.manifestPath).AbsoluteUri
     $env:CONTEXT_RAVEN_TEST = '1'
 
     [IO.File]::AppendAllText($fixtureState.manifestPath, (' ' * 65536))
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-manifest-limit 'result=refused reason=download' $LASTEXITCODE $output 2 0 0
+    Assert-InstallRefusal windows-install-manifest-limit 'result=refused reason=download' $LASTEXITCODE $output ($installBase + 0) 0 0
     foreach ($case in @('checksum', 'size', 'oversized', 'lookalike', 'embedded', 'traversal', 'missing', 'wrong-type')) {
         $entry = $artifact.Clone()
         $reason = $case
@@ -767,7 +772,7 @@ try {
         }
         Write-InstallFixture $entry
         $output = @(& "$scripts/install.ps1" --yes)
-        Assert-InstallRefusal "windows-install-$case" "result=refused reason=$reason" $LASTEXITCODE $output 2 0 0
+        Assert-InstallRefusal "windows-install-$case" "result=refused reason=$reason" $LASTEXITCODE $output ($installBase + 0) 0 0
     }
     Write-InstallFixture $artifact
     $netmark = 'Netmark s. r. o.'
@@ -776,12 +781,12 @@ try {
     $fixtureState.signerSubject = $netmarkSubject
     $fixtureState.signerName = $netmark
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-bad-signature 'result=refused reason=signature' $LASTEXITCODE $output 2 1 0
+    Assert-InstallRefusal windows-install-bad-signature 'result=refused reason=signature' $LASTEXITCODE $output ($installBase + 0) 1 0
     Assert-Equal windows-install-signature-detail 'signature=HashMismatch' $output[1]
     $fixtureState.signature = 'NotSigned'
     $fixtureState.signerSubject = $null
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-unsigned 'result=refused reason=signature' $LASTEXITCODE $output 2 2 0
+    Assert-InstallRefusal windows-install-unsigned 'result=refused reason=signature' $LASTEXITCODE $output ($installBase + 0) 2 0
     $fixtureState.signature = 'Valid'
     $expectedSignatureChecks = 2
     $invalidPublishers = @(
@@ -798,7 +803,7 @@ try {
         $fixtureState.signerName = $publisher.Name
         $expectedSignatureChecks++
         $output = @(& "$scripts/install.ps1" --yes)
-        Assert-InstallRefusal "windows-install-$($publisher.Case)" 'result=refused reason=signature' $LASTEXITCODE $output 2 $expectedSignatureChecks 0
+        Assert-InstallRefusal "windows-install-$($publisher.Case)" 'result=refused reason=signature' $LASTEXITCODE $output ($installBase + 0) $expectedSignatureChecks 0
     }
     $fixtureState.signerSubject = $netmarkSubject
     $fixtureState.signerName = $netmark
@@ -815,14 +820,14 @@ try {
     Assert-Equal windows-install-valid-detail 'signature=Valid' $output[1]
     Assert-Equal windows-install-marker-write $true ([IO.File]::Exists($marker))
     Assert-Equal windows-install-launch-hash $hash $fixtureState.installerHash
-    Assert-Equal windows-install-netmark-handoffs 3 $fixtureState.handoffs.Count
+    Assert-Equal windows-install-netmark-handoffs ($installBase + 1) $fixtureState.handoffs.Count
     Assert-Equal windows-install-netmark-signature-checks $expectedSignatureChecks $fixtureState.signatureChecks
 
     Remove-Item -LiteralPath $marker
     $fixtureState.installerExit = 2
     $output = @(& "$scripts/install.ps1" --yes)
     $expectedSignatureChecks++
-    Assert-InstallRefusal windows-install-process-exit 'result=refused reason=installer' $LASTEXITCODE $output 4 $expectedSignatureChecks 0
+    Assert-InstallRefusal windows-install-process-exit 'result=refused reason=installer' $LASTEXITCODE $output ($installBase + 2) $expectedSignatureChecks 0
 
     $fixtureState.installerExit = 0
     $trustedManifest = 'https://downloads.contextraven.com/desktop/downloads.json'
@@ -833,11 +838,11 @@ try {
     Write-InstallFixture $entry
     $fixtureState.curlFixtureStatus = '302'
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-download-redirect 'result=refused reason=download' $LASTEXITCODE $output 4 $expectedSignatureChecks 1
+    Assert-InstallRefusal windows-install-download-redirect 'result=refused reason=download' $LASTEXITCODE $output ($installBase + 2) $expectedSignatureChecks 1
     $fixtureState.curlFixtureStatus = '200'
     $fixtureState.curlFixtureExit = 63
     $output = @(& "$scripts/install.ps1" --yes)
-    Assert-InstallRefusal windows-install-download-curl-exit 'result=refused reason=download' $LASTEXITCODE $output 4 $expectedSignatureChecks 2
+    Assert-InstallRefusal windows-install-download-curl-exit 'result=refused reason=download' $LASTEXITCODE $output ($installBase + 2) $expectedSignatureChecks 2
     $fixtureState.curlFixtureExit = 0
     $fixtureState.signerSubject = 'CN=Netmark s. r. o., O=Netmark s. r. o.'
     $fixtureState.downloadArguments.Clear()
@@ -932,5 +937,11 @@ try {
         $child.Dispose()
     }
     if ($link) { [IO.Directory]::Delete($link) }
-    [IO.Directory]::Delete($work, $true)
+    # Git writes its objects read-only; clear that first, and never let a failed cleanup hide a FAIL above.
+    try {
+        Get-ChildItem -LiteralPath $work -Recurse -Force -File | ForEach-Object { $_.Attributes = 'Normal' }
+        [IO.Directory]::Delete($work, $true)
+    } catch {
+        Write-Warning "cleanup of $work failed: $($_.Exception.Message)"
+    }
 }
