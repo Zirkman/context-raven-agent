@@ -1,5 +1,6 @@
 """Validate the public JSON and the catalog entries consumed by each client."""
 
+import codecs
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,12 @@ repo = Path(sys.argv[1])
 names = ("context-raven",)
 for path in repo.rglob("*.json"):
     if not any(part in (".git", ".orchestrate") for part in path.relative_to(repo).parts):
-        json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        if (path.relative_to(repo).parts[0] == "plugins" and
+                (path.name in ("plugin.json", "hooks.json") or path.match("mcp*.json")) and
+                raw.startswith(codecs.BOM_UTF8)):
+            raise SystemExit(f"FAIL manifest-utf8-bom {path.relative_to(repo)}")
+        json.loads(raw.decode("utf-8"))
 
 
 def read(path):

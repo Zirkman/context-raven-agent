@@ -36,7 +36,7 @@ export WATCH_FIXTURE="$fixtures/check_watch_request.py"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
-unset CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK
+unset CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK CONTEXT_RAVEN_SEEN_CLIENT
 mkdir -p "$HOME/Applications/Context Raven.app" "$work/bin"
 for command in open xdg-open; do
     cat > "$work/bin/$command" <<'STUB'

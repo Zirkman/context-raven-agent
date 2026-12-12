@@ -201,7 +201,7 @@ function Assert-Activity ($Label, $Path, $Agent) {
 
 function Test-Seen ($Work) {
     $envNames = @('CLAUDE_PLUGIN_ROOT', 'CLAUDECODE', 'PLUGIN_ROOT', 'CODEX_THREAD_ID', 'CONTEXT_RAVEN_MIRROR',
-        'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
+        'CONTEXT_RAVEN_SEEN_CLIENT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
     $saved = @{}
     foreach ($name in $envNames) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -258,6 +258,38 @@ function Test-Seen ($Work) {
         Assert-Equal windows-seen-hook-guard-output 0 $output.Count
         Assert-Equal windows-seen-hook-guard $old ([IO.File]::ReadAllText($claude))
         Assert-Equal windows-seen-hook-guard-only-claude 1 ([IO.Directory]::GetFileSystemEntries($agents)).Length
+
+        # Use a path with spaces and distinguish the Claude fallback from the real Codex version.
+        $hookPlugin = Join-Path $Work 'Codex plugin'
+        Copy-Item -LiteralPath $plugin -Destination $hookPlugin -Recurse -Force
+        [IO.File]::WriteAllText((Join-Path $hookPlugin '.claude-plugin/plugin.json'), '{"version":"0.0.0-fixture"}')
+        # Codex supplies both plugin roots but no thread ID at session start.
+        $env:PLUGIN_ROOT = $hookPlugin
+        $env:CODEX_THREAD_ID = $null
+        $env:CONTEXT_RAVEN_SEEN_CLIENT = $null
+        $env:CLAUDE_PLUGIN_ROOT = $hookPlugin
+        $codexHooks = ([IO.File]::ReadAllText($codexManifest) | ConvertFrom-Json).hooks.hooks.SessionStart
+        $hookData = Join-Path $Work 'codex-hook-data'
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $hookData 'mirror.json'
+        foreach ($index in 0, 1) {
+            # Preserve embedded quotes through Windows PowerShell 5.1 native argument passing.
+            $text = $codexHooks[$index].hooks[0].command
+            if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+                $text = $text.Replace('"', '\"')
+            }
+            $output = @(& powershell.exe -NoProfile -Command $text 2>&1)
+            Assert-Equal "windows-codex-hook-$index-exit" 0 $LASTEXITCODE
+            Assert-Equal "windows-codex-hook-$index-output" 0 $output.Count
+            if ($index -eq 0) {
+                Assert-Equal windows-codex-auto-no-stamp $false ([IO.Directory]::Exists((Join-Path $hookData 'agents')))
+            }
+        }
+        Assert-Seen windows-codex-hook (Join-Path $hookData 'agents/codex.json') codex $codexManifest $project $started
+        'PASS Codex hooks are silent and only status records Codex in PowerShell'
+        $env:PLUGIN_ROOT = $plugin
+        $env:CLAUDE_PLUGIN_ROOT = $plugin
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
+
         $env:CLAUDECODE = '1'
         $env:CODEX_THREAD_ID = 'fixture'
         $statusScript = Join-Path $scripts 'status.ps1'
