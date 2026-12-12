@@ -226,7 +226,9 @@ function Write-RavenSeen ([string] $ScriptDirectory) {
         $version = Get-RavenPluginVersion $ScriptDirectory $client
         if (!$version) { return }
         $projectRoot = $null
-        try { $projectRoot = Get-RavenGitRoot } catch { }
+        # Outside a Git repository Get-RavenGitRoot returns nothing (AutomationNull), which Windows
+        # PowerShell 5.1 writes as {} in ConvertTo-Json; the app reads projectRoot as a string or null.
+        try { $root = Get-RavenGitRoot; if ($root) { $projectRoot = [string] $root } } catch { }
         $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
             client = $client
