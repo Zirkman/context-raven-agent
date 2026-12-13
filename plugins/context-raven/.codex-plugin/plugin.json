@@ -1,6 +1,6 @@
 {
   "name": "context-raven",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Check watched folders, open local files, offer files in a View: row, and send feedback to Context Raven.",
   "skills": "./skills/",
   "license": "MIT",
@@ -22,7 +22,7 @@
             {
               "type": "command",
               "timeout": 10,
-              "command": "echo @'\n' > /dev/null\nenv CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --session-start >/dev/null 2>&1; exit 0\n: '\n'@ > $null\nif ($env:PLUGIN_ROOT) {\n    try {\n        $env:CONTEXT_RAVEN_SEEN_CLIENT = 'codex'\n        powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --session-start *> $null\n    } catch { }\n}\nexit 0"
+              "command": "echo @'\n' > /dev/null\nenv CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --session-start >/dev/null 2>&1; exit 0\n: '\n'@ > $null\n$env:CONTEXT_RAVEN_SEEN_CLIENT = 'codex'\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --session-start *> $null\nexit 0"
             }
           ]
         }
