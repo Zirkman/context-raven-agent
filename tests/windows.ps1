@@ -199,6 +199,85 @@ function Assert-Activity ($Label, $Path, $Agent) {
     Assert-PrivateSeenFile $Path
 }
 
+function Invoke-PromptHook ($Text, $Directory, $Client, $Mirror, $PluginRoot) {
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Text))
+    $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded")
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $Directory
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.EnvironmentVariables['CONTEXT_RAVEN_MIRROR'] = $Mirror
+    $start.EnvironmentVariables['CLAUDE_PLUGIN_ROOT'] = $PluginRoot
+    $start.EnvironmentVariables.Remove('PLUGIN_ROOT')
+    if ($Client -eq 'codex') { $start.EnvironmentVariables['PLUGIN_ROOT'] = $PluginRoot }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'FAIL windows-prompt-timeout' }
+        Assert-Equal windows-prompt-exit 0 $process.ExitCode
+        Assert-Equal windows-prompt-output '' ($stdout.Result + $stderr.Result)
+    } finally { $process.Dispose() }
+}
+
+function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, $Plugin, $CodexManifest) {
+    $commands = @{
+        'claude-code' = ([IO.File]::ReadAllText($hookFile) | ConvertFrom-Json).hooks.UserPromptSubmit[0].hooks[0].command
+        'codex' = ([IO.File]::ReadAllText($CodexManifest) | ConvertFrom-Json).hooks.hooks.UserPromptSubmit[0].hooks[0].command
+    }
+    foreach ($client in $commands.Keys) {
+        $data = Join-Path $Work "prompt-$client"
+        $mirror = Join-Path $data 'mirror.json'
+        $activity = Join-Path $data 'activity'
+        $record = Join-Path $activity ([IO.Path]::GetFileName($ProjectActivity))
+        $text = $commands[$client]
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Assert-Equal windows-prompt-missing $false ([IO.Directory]::Exists($data))
+        [void] [IO.Directory]::CreateDirectory($data)
+        Invoke-PromptHook $text $Work $client $mirror $Plugin
+        Assert-Equal windows-prompt-outside 0 ([IO.Directory]::GetFileSystemEntries($data)).Length
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Assert-Equal windows-prompt-first $true ([IO.File]::Exists($record))
+        $stale = [IO.File]::ReadAllText($record) | ConvertFrom-Json
+        $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 3590000
+        [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Assert-Equal windows-prompt-hour $stale.lastSeen (([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen)
+        $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 3600000
+        [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
+        $before = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        $seen = ([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen
+        Assert-Equal windows-prompt-future $true ($seen -ge $before -and $seen -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+        $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 3700000
+        [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
+        $before = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        $seen = ([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen
+        Assert-Equal windows-prompt-time $true ($seen -ge $before -and $seen -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+        $expected = Join-Path $Work "expected-$client.json"
+        [IO.File]::WriteAllText($expected, (@{client=$client; projectRoot=$Project; lastSeen=$seen} | ConvertTo-Json))
+        Assert-Activity windows-prompt $record $expected
+        [IO.File]::SetLastWriteTimeUtc($record, [DateTime]::UtcNow.AddDays(-1))
+        $mtime = [IO.File]::GetLastWriteTimeUtc($record)
+        $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($record))
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Assert-Equal windows-prompt-mtime $mtime ([IO.File]::GetLastWriteTimeUtc($record))
+        Assert-Equal windows-prompt-bytes $bytes ([Convert]::ToBase64String([IO.File]::ReadAllBytes($record)))
+        Assert-Equal windows-prompt-no-agent $false ([IO.Directory]::Exists((Join-Path $data 'agents')))
+        $original = Get-Acl -LiteralPath $activity
+        $acl = Get-Acl -LiteralPath $activity
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'CreateFiles', 'Deny'))
+        try {
+            Set-Acl -LiteralPath $activity -AclObject $acl
+            Invoke-PromptHook $text $Second $client $mirror $Plugin
+            Assert-Equal windows-prompt-read-only 1 ([IO.Directory]::GetFileSystemEntries($activity)).Length
+        } finally { Set-Acl -LiteralPath $activity -AclObject $original }
+    }
+    'PASS Windows Claude and Codex prompt hooks refresh only stale project activity'
+}
+
 function Test-Seen ($Work) {
     $envNames = @('CLAUDE_PLUGIN_ROOT', 'CLAUDECODE', 'PLUGIN_ROOT', 'CODEX_THREAD_ID', 'CONTEXT_RAVEN_MIRROR',
         'CONTEXT_RAVEN_SEEN_CLIENT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
@@ -314,6 +393,7 @@ function Test-Seen ($Work) {
         $second = Join-Path $Work 'second-project'
         & git.exe init -q $second
         if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-fixture-second-root' }
+        Test-PromptHooks $Work $project $linked $second $projectActivity $plugin $codexManifest
         Set-Location $second
         $oldActivity = [IO.File]::ReadAllText($projectActivity)
         & $statusScript --help | Out-Null

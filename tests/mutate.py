@@ -15,6 +15,34 @@ SCRIPT_DIR = "plugins/context-raven/skills/context-raven/scripts"
 CURRENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "plugins/context-raven/.codex-plugin/plugin.json")
                              .read_text(encoding="utf-8"))["version"]
 MUTATIONS = {
+    "prompt-no-hook": (
+        "plugins/context-raven/hooks/hooks.json", '"UserPromptSubmit": [', '"UserPromptSubmit": [], "disabled": [',
+        "prompt-claude-hook",
+    ),
+    "prompt-no-antigravity-hook": (
+        "plugins/context-raven/hooks.json", '"PreInvocation": [', '"UserPromptSubmit": [', "prompt-antigravity-hook",
+    ),
+    "prompt-no-throttle": (
+        "status.sh", '&& raven_json activity "$seen" < "$record"', '&& false', "prompt-hour",
+    ),
+    "prompt-ignore-cwd": (
+        "status.sh", 'head -c 65536 | raven_json hook-input',
+        'head -c 65536 | sed \'s/"cwd":/"ignored":/g\' | raven_json hook-input', "prompt-antigravity-cwd",
+    ),
+    "prompt-no-future-bound": (
+        "status.sh", " || last_seen + 0 > now + 999", "", "prompt-future",
+    ),
+    "prompt-short-hour": (
+        "status.sh", "now - 3600000", "now - 60000", "prompt-hour",
+    ),
+    "prompt-write-error": (
+        "status.sh", '"$@" >/dev/null 2>&1\n            exit 0', '"$@" >/dev/null 2>&1\n            exit $?',
+        "prompt-write-error",
+    ),
+    "prompt-noisy": (
+        "plugins/context-raven/hooks/hooks.json", r'--prompt >/dev/null 2>&1 ;;\n    esac',
+        r'--prompt >/dev/null 2>&1; echo noise ;;\n    esac', "prompt-claude-code-output",
+    ),
     # Mutations change one decision at a time and must reach the named assertion.
     "seen-skip-session-start": (
         "status.sh",
@@ -246,7 +274,7 @@ MUTATIONS = {
         "status-escaped-quote",
     ),
     "status-logical-path": (
-        "status.sh", "cd -P --", "cd -L --", "status-canonical",
+        "status.sh", "CDPATH='' cd -P --", "CDPATH='' cd -L --", "status-canonical",
     ),
     "status-missing-is-empty": (
         "status.sh", "'status=unknown root=' 'Start Context Raven", "'status=not-watched root=' 'Start Context Raven",
@@ -845,6 +873,12 @@ MUTATIONS.update({
 
 WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
+    "windows-prompt-no-throttle": (
+        "status.ps1", "if ($previous -is [long] -and", "if ($false -and", "windows-prompt-hour",
+    ),
+    "windows-prompt-no-future-bound": (
+        "status.ps1", " -and $previous -le $lastSeen", "", "windows-prompt-future",
+    ),
     "windows-preferences-allow-duplicate-keys-on-update": (
         "open-preferences.ps1", WINDOWS_PREFS_READ,
         '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:(!$requested)',
@@ -1190,9 +1224,15 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         shutil.copytree(pristine, tree)
         path = tree / (file if "/" in file else f"{SCRIPT_DIR}/{file}")
         original = path.read_text(encoding="utf-8")
-        if original.count(old) != 1:
+        # SessionStart and later events share command fragments. Keep older mutations
+        # scoped to the original event, still requiring a unique anchor within it.
+        region = original
+        if file.endswith(("hooks.json", "plugin.json")) and not name.startswith(("prompt-", "windows-prompt-")):
+            event = "PreInvocation" if file == "plugins/context-raven/hooks.json" else "UserPromptSubmit"
+            region = original.partition(f'"{event}"')[0]
+        if region.count(old) != 1:
             raise SystemExit(f"FAIL {name}: mutation anchor must occur once")
-        mutated = original.replace(old, new)
+        mutated = region.replace(old, new) + original[len(region):]
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
         backup = parent / (name + ".backup")

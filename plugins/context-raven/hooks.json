@@ -6,6 +6,13 @@
         "timeout": 10,
         "command": "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh ./skills/context-raven/scripts/auto-watch.sh --hook-input >/dev/null 2>&1; echo '{}'"
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "timeout": 2,
+        "command": "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh ./skills/context-raven/scripts/status.sh --prompt --hook-input >/dev/null 2>&1; printf '{}'"
+      }
     ]
   }
 }
