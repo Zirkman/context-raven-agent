@@ -363,8 +363,13 @@ STUB
     ln -s "$plugin" "$bash_plugin"
     OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/seen-powershell-args" \
         sh -c "$seen_hook_command"
-    equal seen-hook-git-bash "-NoProfile|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
+    equal seen-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
         "$(cat "$work/seen-powershell-args")"
+    prompt_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])' "$plugin/hooks/hooks.json")
+    OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/prompt-powershell-args" \
+        sh -c "$prompt_hook_command"
+    equal prompt-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--prompt" \
+        "$(cat "$work/prompt-powershell-args")"
 
     before=$(milliseconds)
     cp "$project_activity" "$work/seen-activity-original"
@@ -470,6 +475,133 @@ Use an existing directory with a single-line path.' "$output"
     check_seen seen-default-mirror "$HOME/Library/Application Support/com.contextraven.desktop/agents/unknown.json" \
         unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
     printf '%s\n' 'PASS seen stamps through the Claude hook, activity-writing scripts and the main Git worktree'
+
+    python3 - "$plugin" "$work" "$project" "${project_activity##*/}" <<'PY'
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+plugin, work, project, name = map(Path, sys.argv[1:])
+data = work / "prompt-data"
+activity = data / "activity"
+record = activity / name
+expected = work / "prompt-expected.json"
+claude = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
+codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text())["hooks"]["hooks"]
+agy = json.loads((plugin / "hooks.json").read_text())["context-raven"]
+assert claude.get("UserPromptSubmit"), "FAIL prompt-claude-hook"
+commands = {client: config["UserPromptSubmit"][0]["hooks"][0]["command"]
+            for client, config in (("claude-code", claude), ("codex", codex))}
+assert agy.get("PreInvocation"), "FAIL prompt-antigravity-hook"
+commands["antigravity"] = agy["PreInvocation"][0]["command"]
+
+def run(client, cwd=work / "seen-linked", payload=None, guard=False):
+    env = dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"),
+               CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin) if guard or client != "claude-code" else "",
+               CONTEXT_RAVEN_SEEN_CLIENT="", CODEX_THREAD_ID="")
+    if payload is None and client == "antigravity":
+        payload = json.dumps(dict(cwd=str(cwd), lastUserInput="hello", hookEventName="PreInvocation",
+                                  invocationNum=1, initialNumSteps=2))
+    if payload is None:
+        payload = json.dumps(dict(cwd=str(cwd), prompt="hello", hook_event_name="UserPromptSubmit"))
+    if client == "antigravity":
+        cwd = plugin
+        env["GIT_DIR"] = str(plugin / "missing")
+    result = subprocess.run(["sh", "-c", commands[client]], cwd=cwd, env=env, input=payload.encode(),
+                            capture_output=True, timeout=2)
+    assert result.returncode == 0, f"FAIL prompt-{client}-exit"
+    assert result.stdout == (b"{}" if client == "antigravity" else b"") and not result.stderr, f"FAIL prompt-{client}-output"
+
+def snapshot(path=record):
+    return path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino
+
+for client in commands:
+    run(client)
+    assert not data.exists(), "FAIL prompt-missing-data"
+data.mkdir()
+run("claude-code", guard=True)
+run("codex", work / "no-git")
+for invalid in ("{", "{}", '{"cwd":"."}', '{"cwd":"/missing","cwd":"/"}'):
+    run("antigravity", payload=invalid)
+assert not list(data.iterdir()), "FAIL prompt-invalid-project"
+run("codex")
+assert record.is_file(), "FAIL prompt-first-write"
+# zsh parses the whole polyglot before running it, including the PowerShell branch.
+for shell in ("bash", "zsh"):
+    if shutil.which(shell):
+        stale = json.loads(record.read_bytes())
+        stale["lastSeen"] = int(time.time() * 1000) - 3700000
+        record.write_text(json.dumps(stale))
+        start = int(time.time()) * 1000
+        env = dict(os.environ, PLUGIN_ROOT=str(plugin), CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"))
+        result = subprocess.run([shell, "-c", commands["codex"]], cwd=work / "seen-linked",
+                                env=env, capture_output=True, timeout=2)
+        assert result.returncode == 0 and not result.stdout and not result.stderr, f"FAIL prompt-codex-{shell}"
+        assert start <= json.loads(record.read_bytes())["lastSeen"] <= time.time() * 1000, f"FAIL prompt-codex-{shell}-refresh"
+
+for client in commands:
+    stale = json.loads(record.read_bytes())
+    stale["lastSeen"] = int(time.time() * 1000) - 3590000
+    record.write_text(json.dumps(stale))
+    before = snapshot()
+    run(client)
+    assert snapshot() == before, "FAIL prompt-hour"
+    if client == "antigravity":
+        second = work / "second-project"
+        run("codex", second)
+        other, = set(activity.iterdir()) - {record}
+        for path in (record, other):
+            old = json.loads(path.read_bytes())
+            old["lastSeen"] = int(time.time() * 1000) - 3700000
+            path.write_text(json.dumps(old))
+        untouched = snapshot(other)
+        start = int(time.time()) * 1000
+        run(client, payload=json.dumps(dict(hookEventName="PreInvocation", cwd=str(work / "seen-linked"),
+                                            workspacePaths=[str(second)], lastUserInput="test")))
+        current = json.loads(record.read_bytes())
+        assert start <= current["lastSeen"] <= time.time() * 1000, "FAIL prompt-antigravity-cwd"
+        assert current == dict(projectRoot=str(project), lastSeen=current["lastSeen"], client=client), "FAIL prompt-antigravity-project"
+        assert snapshot(other) == untouched, "FAIL prompt-antigravity-workspace"
+        other.unlink()
+    stale["lastSeen"] = int(time.time() * 1000) + 3600000
+    record.write_text(json.dumps(stale))
+    start = int(time.time()) * 1000
+    run(client)
+    assert start <= json.loads(record.read_bytes())["lastSeen"] <= time.time() * 1000, "FAIL prompt-future"
+    stale["lastSeen"] = int(time.time() * 1000) - 3700000
+    record.write_text(json.dumps(stale))
+    start = int(time.time()) * 1000
+    payload = json.dumps(dict(hookEventName="PreInvocation", workspacePaths=[str(work / "seen-linked")],
+                              lastUserInput="test")) if client == "antigravity" else None
+    run(client, payload=payload)
+    assert record.is_file(), f"FAIL prompt-{client}-missing"
+    value = json.loads(record.read_bytes())
+    assert start <= value["lastSeen"] <= time.time() * 1000, f"FAIL prompt-{client}-refresh"
+    assert value == dict(projectRoot=str(project), lastSeen=value["lastSeen"], client=client), f"FAIL prompt-{client}-record"
+    assert list(data.iterdir()) == [activity] and list(activity.iterdir()) == [record], "FAIL prompt-extra-files"
+    # Backdate only mtime. A recent lastSeen must still prevent a replacement.
+    os.utime(record, (1, 1))
+    before = snapshot()
+    run(client)
+    assert snapshot() == before, "FAIL prompt-throttle"
+expected.write_text(json.dumps(dict(projectRoot=str(project), lastSeen=value["lastSeen"], client="antigravity")))
+activity.chmod(0o500)
+# A privileged runner can bypass mode bits. Force the same failure at rename there.
+if os.access(activity, os.W_OK):
+    os.environ["RAVEN_TEST_SEEN_MOVE_FAIL"] = "1"
+try:
+    for client in commands:
+        run(client, work / "second-project")
+    assert list(activity.iterdir()) == [record], "FAIL prompt-read-only"
+    # The outer polyglot also masks failures. Check the script's own exit independently.
+    result = subprocess.run(["sh", plugin / "skills/context-raven/scripts/status.sh", "--prompt"],
+                            cwd=work / "second-project", env=dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json")),
+                            capture_output=True, timeout=2)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, "FAIL prompt-write-error"
+finally:
+    activity.chmod(0o700)
+PY
+    check_activity prompt-activity "$work/prompt-data/activity/${project_activity##*/}" "$work/prompt-expected.json"
+    echo 'PASS prompt hooks refresh project activity hourly, stay silent and tolerate unavailable storage'
 )
 
 for script in "$scripts"/*.sh; do

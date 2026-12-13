@@ -108,7 +108,7 @@ for index, name in enumerate(names):
     agy_hooks = read(f"{base}/hooks.json")
     assert list(agy_hooks) == [name], "FAIL antigravity-hooks-layout"
     agy_session_start = agy_hooks[name].get("SessionStart")
-    assert list(agy_hooks[name]) == ["SessionStart"] and agy_session_start, "FAIL antigravity-hooks-layout"
+    assert set(agy_hooks[name]) == {"SessionStart", "PreInvocation"} and agy_session_start, "FAIL antigravity-hooks-layout"
     agy_hook, = agy_session_start
     assert agy_hook.get("type") == "command" and set(agy_hook) <= {"type", "command", "timeout"}, "FAIL antigravity-hook-fields"
     # Hooks block the agent loop (no async), and the default timeout is 30 seconds.
@@ -132,7 +132,14 @@ assert not (repo / "plugins/context-raven-cloud").exists(), "FAIL manifest-layou
 hook_config = read("plugins/context-raven/hooks/hooks.json")
 assert hook_config["modules"] == ["./register.tsx"], "FAIL hook-modules"
 hooks = hook_config["hooks"]
-assert list(hooks) == ["SessionStart"]
+assert set(hooks) == {"SessionStart", "UserPromptSubmit"}, "FAIL prompt-claude-hook"
+for config in (hooks, codex_manifest["hooks"]["hooks"]):
+    group, = config["UserPromptSubmit"]
+    prompt, = group["hooks"]
+    assert "matcher" not in group and prompt["type"] == "command" and prompt["async"] is True
+assert codex_manifest["hooks"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 10
+agy_prompt, = agy_hooks[name]["PreInvocation"]
+assert agy_prompt["type"] == "command" and 0 < agy_prompt["timeout"] <= 2
 auto_group, seen_group = hooks["SessionStart"]
 assert "matcher" not in seen_group, "FAIL seen-hook-startup-only"
 auto_watch, = auto_group["hooks"]
