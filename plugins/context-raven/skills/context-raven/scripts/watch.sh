@@ -65,6 +65,7 @@ encoded=$(printf '%s' "$dir" | LC_ALL=C od -A n -v -t u1 | LC_ALL=C awk '
 [ -n "$encoded" ] || exit 2
 url="contextraven://watch?path=$encoded"
 if "$print_url"; then
+    if "$reveal"; then url="$url&reveal=1"; fi
     printf '%s\n' "$url"
     exit 0
 fi
@@ -117,9 +118,12 @@ case "$status" in
         fi
         ;;
 esac
+if "$reveal"; then url="$url&reveal=1"; fi
 handoff() {
     case "$(uname -s)" in
-        Darwin) open "$url" ;;
+        # Background only when the app will add the folder without asking (a request was written) and
+        # nobody asked to see it; a link that ends in the app's consent dialog must come forward.
+        Darwin) if [ -n "$request_file" ] && ! "$reveal"; then open -g "$url"; else open "$url"; fi ;;
         *) xdg-open "$url" ;;
     esac
 }

@@ -56,7 +56,7 @@ foreach ($byte in [Text.Encoding]::UTF8.GetBytes($directory)) {
     else { [void] $encoded.Append(('%{0:X2}' -f $byte)) }
 }
 $url = 'contextraven://watch?path=' + $encoded.ToString()
-if ($printUrl) { $url; exit 0 }
+if ($printUrl) { if ($reveal) { $url += '&reveal=1' }; $url; exit 0 }
 
 $requestFile = $null
 if ($status.Status -notin @('app-missing', 'watched', 'inside')) {
@@ -83,6 +83,8 @@ if ($status.Status -notin @('app-missing', 'watched', 'inside')) {
         if ($tempFile) { try { [IO.File]::Delete($tempFile) } catch { } }
     }
 }
+if ($reveal) { $url += '&reveal=1' }
+# Start-Process has no URL equivalent of macOS open -g; the app handles silent requests.
 try { Start-Process -FilePath $url -ErrorAction Stop }
 catch {
     $handoffError = $_.Exception.Message

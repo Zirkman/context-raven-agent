@@ -89,7 +89,8 @@ When adding a folder, the plugin writes its absolute path and timestamp to
 `watch-requests/<uuid>.json` beside `watched-folders.json` before opening the link.
 App data is in `~/Library/Application Support/com.contextraven.desktop` on macOS
 and `%APPDATA%\com.contextraven.desktop` on Windows. Context Raven 0.1.15 or later
-adds the folder without asking when it accepts the request. Regular links ask by
+adds the folder without asking when it accepts the request. A compatible app adds it quietly;
+use `--reveal` to show it. Regular links ask by
 default, including links from elsewhere and the fallback if the write fails.
 
 ## Open a file
