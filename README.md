@@ -156,7 +156,7 @@ open **Settings → Hooks** (or **Review hooks** in the composer when it appears
 terminal, run `/hooks`. Codex asks you to approve them again after each plugin update
 ([OpenAI: plugin-bundled hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)). Until then Codex is
 recorded only when its agent runs a skill script. The hooks use `sh` on macOS and Linux.
-On Windows, the status hook calls `status.ps1` in Windows PowerShell. A live Codex
+On Windows, the status hook calls `status.ps1` in Windows PowerShell. Group Policy execution policies (`MachinePolicy` or `UserPolicy`) can prevent these hooks from running. A live Codex
 session on Windows still needs verification. If you added the `auto-watch.sh` hook to
 `~/.codex/hooks.json` by hand, remove it.
 
@@ -196,7 +196,7 @@ https://www.contextraven.com/privacy
 Run `tests/run.sh` with Python 3, Git and curl available. The feedback check
 uses a loopback HTTP server. The View row tests run when Claude Code is available.
 The Windows runtime checks need PowerShell on
-Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
+Windows. Run them with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows.ps1`
 to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
 

@@ -137,7 +137,7 @@ for config in (hooks, codex_manifest["hooks"]["hooks"]):
     group, = config["UserPromptSubmit"]
     prompt, = group["hooks"]
     assert "matcher" not in group and prompt["type"] == "command" and prompt["async"] is True
-assert 0 < codex_manifest["hooks"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] <= 3
+assert codex_manifest["hooks"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 10
 agy_prompt, = agy_hooks[name]["PreInvocation"]
 assert agy_prompt["type"] == "command" and 0 < agy_prompt["timeout"] <= 2
 auto_group, seen_group = hooks["SessionStart"]

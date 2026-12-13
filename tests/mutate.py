@@ -873,6 +873,30 @@ MUTATIONS.update({
 
 WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
+    "windows-policy-codex-prompt": (
+        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n', '', "windows-prompt-first",
+    ),
+    "windows-policy-codex-session": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '-ExecutionPolicy Bypass -File', '-File', "windows-codex-hook-exists",
+    ),
+    "windows-policy-claude-ps-prompt": (
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-first",
+    ),
+    "windows-policy-claude-ps-session": (
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-seen-session-start-exists",
+    ),
+    "windows-policy-claude-sh-prompt": (
+        "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-prompt",
+    ),
+    "windows-policy-claude-sh-session": (
+        "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-session-exists",
+    ),
+    "windows-prompt-nested": (
+        "plugins/context-raven/.codex-plugin/plugin.json",
+        r'& \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt',
+        r'powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt',
+        "windows-prompt-in-process",
+    ),
     "windows-prompt-no-throttle": (
         "status.ps1", "if ($previous -is [long] -and", "if ($false -and", "windows-prompt-hour",
     ),
@@ -1181,7 +1205,7 @@ def checkout(source, target, catalog):
 def run(tree, windows_exe, *, mod=False):
     env = os.environ.copy()
     if windows_exe:
-        command = [windows_exe, "-NoProfile", "-File", "tests/windows.ps1"]
+        command = [windows_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests/windows.ps1"]
     elif mod:
         command = ["claude", "plugin", "test", "plugins/context-raven"]
         env["CLAUDE_CONFIG_DIR"] = str(tree / ".claude-check")
@@ -1227,12 +1251,25 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         # SessionStart and later events share command fragments. Keep older mutations
         # scoped to the original event, still requiring a unique anchor within it.
         region = original
-        if file.endswith(("hooks.json", "plugin.json")) and not name.startswith(("prompt-", "windows-prompt-")):
+        if name.startswith("windows-policy-"):
+            before, separator, after = original.partition('"UserPromptSubmit"')
+            if not separator:
+                raise SystemExit(f"FAIL {name}: event anchor missing")
+            if name.endswith("-prompt"):
+                region = after
+                original = before + separator + after
+                offset = len(before + separator)
+            else:
+                region = before
+                offset = 0
+        elif file.endswith(("hooks.json", "plugin.json")) and not name.startswith(("prompt-", "windows-prompt-")):
             event = "PreInvocation" if file == "plugins/context-raven/hooks.json" else "UserPromptSubmit"
             region = original.partition(f'"{event}"')[0]
         if region.count(old) != 1:
             raise SystemExit(f"FAIL {name}: mutation anchor must occur once")
-        mutated = region.replace(old, new) + original[len(region):]
+        if not name.startswith("windows-policy-"):
+            offset = 0
+        mutated = original[:offset] + region.replace(old, new) + original[offset + len(region):]
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
         backup = parent / (name + ".backup")

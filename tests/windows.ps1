@@ -19,7 +19,7 @@ if ($hookOutput.Count) { throw 'FAIL Claude SessionStart auto-watch must be sile
 $hook = $hooks[1]
 [void] [scriptblock]::Create($hook.command)
 $gitBash = [regex]::Match($hook.command,
-    '(?m)^\s*Windows_NT\) powershell\.exe (-NoProfile) (-File) "(\$scripts/status\.ps1)" (--session-start) >/dev/null 2>&1 ;;$')
+    '(?m)^\s*Windows_NT\) powershell\.exe (-NoProfile) (?:-ExecutionPolicy (Bypass) )?(-File) "(\$scripts/status\.ps1)" (--session-start) >/dev/null 2>&1 ;;$')
 if (!$gitBash.Success) { throw 'FAIL windows-seen-hook-git-bash command' }
 if ($env:OS -ne 'Windows_NT') {
     'SKIP PowerShell Windows runtime (requires Windows)'
@@ -199,9 +199,11 @@ function Assert-Activity ($Label, $Path, $Agent) {
     Assert-PrivateSeenFile $Path
 }
 
-function Invoke-PromptHook ($Text, $Directory, $Client, $Mirror, $PluginRoot) {
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Text))
-    $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded")
+function Invoke-PromptHook ($Text, $Directory, $Client, $Mirror, $PluginRoot, $TimeoutSeconds, $ExpectedExit = 0) {
+    # Quote one Windows process argument, preserving embedded quotes and backslashes.
+    $argument = [regex]::Replace($Text, '(\\*)"', '$1$1\"')
+    $argument = [regex]::Replace($argument, '(\\+)$', '$1$1')
+    $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe', ('-NoProfile -ExecutionPolicy Restricted -Command "' + $argument + '"'))
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $Directory
     $start.RedirectStandardOutput = $true
@@ -214,45 +216,58 @@ function Invoke-PromptHook ($Text, $Directory, $Client, $Mirror, $PluginRoot) {
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'FAIL windows-prompt-timeout' }
-        Assert-Equal windows-prompt-exit 0 $process.ExitCode
+        if ($TimeoutSeconds) {
+            if (!$process.WaitForExit([int] ($TimeoutSeconds * 1000))) { $process.Kill(); throw 'FAIL windows-prompt-timeout' }
+        } else { $process.WaitForExit() }
+        Assert-Equal windows-prompt-exit $ExpectedExit $process.ExitCode
         Assert-Equal windows-prompt-output '' ($stdout.Result + $stderr.Result)
     } finally { $process.Dispose() }
 }
 
 function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, $Plugin, $CodexManifest) {
-    $commands = @{
-        'claude-code' = ([IO.File]::ReadAllText($hookFile) | ConvertFrom-Json).hooks.UserPromptSubmit[0].hooks[0].command
-        'codex' = ([IO.File]::ReadAllText($CodexManifest) | ConvertFrom-Json).hooks.hooks.UserPromptSubmit[0].hooks[0].command
+    $hooks = @{
+        'claude-code' = ([IO.File]::ReadAllText($hookFile) | ConvertFrom-Json).hooks.UserPromptSubmit[0].hooks[0]
+        'codex' = ([IO.File]::ReadAllText($CodexManifest) | ConvertFrom-Json).hooks.hooks.UserPromptSubmit[0].hooks[0]
     }
-    foreach ($client in $commands.Keys) {
+    $codexText = $hooks['codex'].command
+    Assert-Equal windows-prompt-in-process $true ($codexText.Contains('& "$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1" --prompt'))
+    Assert-Equal windows-prompt-no-nested $false ($codexText -match '(?i)powershell(?:\.exe)?\s')
+    foreach ($client in $hooks.Keys) {
         $data = Join-Path $Work "prompt-$client"
         $mirror = Join-Path $data 'mirror.json'
         $activity = Join-Path $data 'activity'
         $record = Join-Path $activity ([IO.Path]::GetFileName($ProjectActivity))
-        $text = $commands[$client]
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        $text = $hooks[$client].command
+        $timeoutProperty = $hooks[$client].PSObject.Properties['timeout']
+        $timeout = if ($null -ne $timeoutProperty) { $timeoutProperty.Value } else { $null }
+        if ($client -eq 'codex') {
+            # Replacing the final exit proves status.ps1 returned to this command.
+            $probe = $text -replace 'exit 0$', 'exit 37'
+            Assert-Equal windows-prompt-exit-probe $false ($probe -ceq $text)
+            Invoke-PromptHook $probe $Linked $client $mirror $Plugin $timeout 37
+        }
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-missing $false ([IO.Directory]::Exists($data))
         [void] [IO.Directory]::CreateDirectory($data)
-        Invoke-PromptHook $text $Work $client $mirror $Plugin
+        Invoke-PromptHook $text $Work $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-outside 0 ([IO.Directory]::GetFileSystemEntries($data)).Length
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-first $true ([IO.File]::Exists($record))
         $stale = [IO.File]::ReadAllText($record) | ConvertFrom-Json
         $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 3590000
         [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-hour $stale.lastSeen (([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen)
         $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 3600000
         [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
         $before = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         $seen = ([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen
         Assert-Equal windows-prompt-future $true ($seen -ge $before -and $seen -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
         $stale.lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 3700000
         [IO.File]::WriteAllText($record, ($stale | ConvertTo-Json -Compress))
         $before = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         $seen = ([IO.File]::ReadAllText($record) | ConvertFrom-Json).lastSeen
         Assert-Equal windows-prompt-time $true ($seen -ge $before -and $seen -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
         $expected = Join-Path $Work "expected-$client.json"
@@ -261,7 +276,7 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
         [IO.File]::SetLastWriteTimeUtc($record, [DateTime]::UtcNow.AddDays(-1))
         $mtime = [IO.File]::GetLastWriteTimeUtc($record)
         $bytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($record))
-        Invoke-PromptHook $text $Linked $client $mirror $Plugin
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-mtime $mtime ([IO.File]::GetLastWriteTimeUtc($record))
         Assert-Equal windows-prompt-bytes $bytes ([Convert]::ToBase64String([IO.File]::ReadAllBytes($record)))
         Assert-Equal windows-prompt-no-agent $false ([IO.Directory]::Exists((Join-Path $data 'agents')))
@@ -271,7 +286,7 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'CreateFiles', 'Deny'))
         try {
             Set-Acl -LiteralPath $activity -AclObject $acl
-            Invoke-PromptHook $text $Second $client $mirror $Plugin
+            Invoke-PromptHook $text $Second $client $mirror $Plugin $timeout
             Assert-Equal windows-prompt-read-only 1 ([IO.Directory]::GetFileSystemEntries($activity)).Length
         } finally { Set-Acl -LiteralPath $activity -AclObject $original }
     }
@@ -311,8 +326,7 @@ function Test-Seen ($Work) {
         $env:CLAUDE_PLUGIN_ROOT = $plugin
         $command = [scriptblock]::Create($hook.command)
         $started = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $output = @(& $command 2>&1)
-        Assert-Equal windows-seen-hook-output 0 $output.Count
+        Invoke-PromptHook $hook.command (Join-Path $project 'child') 'claude-code' $env:CONTEXT_RAVEN_MIRROR $plugin 10
         $claude = Join-Path $agents 'claude-code.json'
         Assert-Seen windows-seen-session-start $claude claude-code $claudeManifest $project $started
         $records = [IO.Directory]::GetFileSystemEntries($activity)
@@ -320,15 +334,24 @@ function Test-Seen ($Work) {
         $projectActivity = $records[0]
         Assert-Activity windows-seen-activity-claude $projectActivity $claude
 
-        # The POSIX suite evaluates the entire Git-Bash command. Run its captured PowerShell arguments here.
-        $env:CONTEXT_RAVEN_MIRROR = Join-Path $Work 'seen-git-bash/mirror.json'
-        $bashArgs = @($gitBash.Groups[1].Value, $gitBash.Groups[2].Value,
-            $gitBash.Groups[3].Value.Replace('$scripts', $scripts), $gitBash.Groups[4].Value)
-        $output = @(& powershell.exe @bashArgs 2>&1)
-        Assert-Equal windows-seen-hook-git-bash-exit 0 $LASTEXITCODE
-        Assert-Equal windows-seen-hook-git-bash-output 0 $output.Count
-        Assert-Seen windows-seen-hook-git-bash (Join-Path $Work 'seen-git-bash/agents/claude-code.json') `
-            claude-code $claudeManifest $project $started
+        # Execute each Git Bash branch's captured arguments under a Restricted parent process.
+        foreach ($event in @('session-start', 'prompt')) {
+            $source = if ($event -eq 'prompt') {
+                ([IO.File]::ReadAllText($hookFile) | ConvertFrom-Json).hooks.UserPromptSubmit[0].hooks[0].command
+            } else { $hook.command }
+            $match = [regex]::Match($source, '(?m)^\s*Windows_NT\) powershell\.exe (-NoProfile) (?:-ExecutionPolicy (Bypass) )?(-File) "(\$scripts/status\.ps1)" (--(?:session-start|prompt)) >/dev/null 2>&1 ;;$')
+            Assert-Equal "windows-git-bash-$event-command" $true $match.Success
+            $bashData = Join-Path $Work "seen-git-bash-$event"
+            [void] [IO.Directory]::CreateDirectory($bashData)
+            $policy = if ($match.Groups[2].Success) { '-ExecutionPolicy Bypass ' } else { '' }
+            $bashText = '& powershell.exe -NoProfile ' + $policy + '-File "' + (Join-Path $scripts 'status.ps1') + '" ' + $match.Groups[5].Value + ' *> $null; exit 0'
+            Invoke-PromptHook $bashText (Join-Path $project 'child') 'claude-code' (Join-Path $bashData 'mirror.json') $plugin 10
+            if ($event -eq 'session-start') {
+                Assert-Seen windows-policy-claude-sh-session (Join-Path $bashData 'agents/claude-code.json') claude-code $claudeManifest $project $started
+            } else {
+                Assert-Equal windows-policy-claude-sh-prompt $true ([IO.File]::Exists((Join-Path $bashData ('activity/' + [IO.Path]::GetFileName($projectActivity)))))
+            }
+        }
         $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
 
         $old = [IO.File]::ReadAllText($claude)
@@ -356,7 +379,7 @@ function Test-Seen ($Work) {
             if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
                 $text = $text.Replace('"', '\"')
             }
-            $output = @(& powershell.exe -NoProfile -Command $text 2>&1)
+            $output = @(& powershell.exe -NoProfile -ExecutionPolicy Restricted -Command $text 2>&1)
             Assert-Equal "windows-codex-hook-$index-exit" 0 $LASTEXITCODE
             Assert-Equal "windows-codex-hook-$index-output" 0 $output.Count
             if ($index -eq 0) {

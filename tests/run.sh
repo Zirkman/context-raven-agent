@@ -363,8 +363,13 @@ STUB
     ln -s "$plugin" "$bash_plugin"
     OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/seen-powershell-args" \
         sh -c "$seen_hook_command"
-    equal seen-hook-git-bash "-NoProfile|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
+    equal seen-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
         "$(cat "$work/seen-powershell-args")"
+    prompt_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])' "$plugin/hooks/hooks.json")
+    OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/prompt-powershell-args" \
+        sh -c "$prompt_hook_command"
+    equal prompt-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--prompt" \
+        "$(cat "$work/prompt-powershell-args")"
 
     before=$(milliseconds)
     cp "$project_activity" "$work/seen-activity-original"
@@ -472,7 +477,7 @@ Use an existing directory with a single-line path.' "$output"
     printf '%s\n' 'PASS seen stamps through the Claude hook, activity-writing scripts and the main Git worktree'
 
     python3 - "$plugin" "$work" "$project" "${project_activity##*/}" <<'PY'
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 plugin, work, project, name = map(Path, sys.argv[1:])
@@ -520,6 +525,19 @@ for invalid in ("{", "{}", '{"cwd":"."}', '{"cwd":"/missing","cwd":"/"}'):
 assert not list(data.iterdir()), "FAIL prompt-invalid-project"
 run("codex")
 assert record.is_file(), "FAIL prompt-first-write"
+# zsh parses the whole polyglot before running it, including the PowerShell branch.
+for shell in ("bash", "zsh"):
+    if shutil.which(shell):
+        stale = json.loads(record.read_bytes())
+        stale["lastSeen"] = int(time.time() * 1000) - 3700000
+        record.write_text(json.dumps(stale))
+        start = int(time.time()) * 1000
+        env = dict(os.environ, PLUGIN_ROOT=str(plugin), CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"))
+        result = subprocess.run([shell, "-c", commands["codex"]], cwd=work / "seen-linked",
+                                env=env, capture_output=True, timeout=2)
+        assert result.returncode == 0 and not result.stdout and not result.stderr, f"FAIL prompt-codex-{shell}"
+        assert start <= json.loads(record.read_bytes())["lastSeen"] <= time.time() * 1000, f"FAIL prompt-codex-{shell}-refresh"
+
 for client in commands:
     stale = json.loads(record.read_bytes())
     stale["lastSeen"] = int(time.time() * 1000) - 3590000
