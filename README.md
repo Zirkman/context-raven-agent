@@ -119,7 +119,7 @@ to `watch-requests/<uuid>.json` next to the app's `watched-folders.json`.
 The app data folder is `~/Library/Application Support/com.contextraven.desktop`
 on macOS and `%APPDATA%\com.contextraven.desktop` on Windows. The link carries the
 request ID. Context Raven 0.1.15 or later adds the folder without asking when it
-accepts the request. If the plugin cannot write the file, it opens a regular
+accepts the request. A compatible app adds it quietly; use `--reveal` to show it. If the plugin cannot write the file, it opens a regular
 link. Regular links, including links from websites or other apps, ask by default.
 
 ## Watch projects at session start

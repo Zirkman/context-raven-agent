@@ -43,6 +43,7 @@ for command in open xdg-open; do
 #!/bin/sh
 case "${1-}" in
     -Ra) exit 0 ;;
+    -g) python3 "$WATCH_FIXTURE" capture "$2" || exit 1 ;;
     contextraven://watch\?*) python3 "$WATCH_FIXTURE" capture "$1" || exit 1 ;;
 esac
 printf '%s\n' "${0##*/}" "$@" >> "$OPENER_LOG"
@@ -536,7 +537,7 @@ equal watch-url "$expected_url" "$("$scripts/watch.sh" --print-url "$special")"
 equal watch-suppressed 'This folder is watched.' "$("$scripts/watch.sh" --print-url "$work/a/b")"
 equal watch-suppressed-inside "This folder is inside the watched folder $work/a/b." \
     "$("$scripts/watch.sh" --print-url "$work/a/b/child")"
-equal watch-reveal "contextraven://watch?path=${expected_prefix}%2Fa%2Fb" \
+equal watch-reveal "contextraven://watch?path=${expected_prefix}%2Fa%2Fb&reveal=1" \
     "$("$scripts/watch.sh" --print-url --reveal "$work/a/b")"
 [ ! -e "$OPENER_LOG" ] || fail 'watch-print opened a link'
 requests="$work/watch-requests"
@@ -551,7 +552,7 @@ for covered in watched inside; do
     dir="$work/link"
     if [ "$covered" = inside ]; then suffix="$suffix%2Fchild"; dir="$dir/child"; fi
     "$scripts/watch.sh" --reveal "$dir" >/dev/null
-    equal "watch-reveal-$covered" "$(printf 'open\ncontextraven://watch?path=%s%s' "$expected_prefix" "$suffix")" \
+    equal "watch-reveal-$covered" "$(printf 'open\ncontextraven://watch?path=%s%s&reveal=1' "$expected_prefix" "$suffix")" \
         "$(cat "$OPENER_LOG")"
     [ ! -e "$requests" ] && [ ! -e "$WATCH_RENAME_LOG" ] || fail "watch-reveal-$covered wrote a request"
     rm "$OPENER_LOG"
@@ -569,9 +570,18 @@ done
 started_at=$(date +%s)
 check_request() { python3 "$WATCH_FIXTURE" check "$1" "$2" "$started_at"; }
 equal watch-handoff 'Sent the folder to Context Raven.' "$("$scripts/watch.sh" "$special")"
-equal watch-opener open "$(first < "$OPENER_LOG")"
+equal watch-silent-argv "$(printf 'open\n-g\n%s' "$(sed -n '3p' "$OPENER_LOG")")" "$(cat "$OPENER_LOG")"
+case "$(sed -n '3p' "$OPENER_LOG")" in "$expected_url"'&request='* ) ;; *) fail watch-silent-url ;; esac
+case "$(sed -n '3p' "$OPENER_LOG")" in *'&reveal='*) fail watch-silent-reveal ;; esac
 check_request watch-request "$special"
 equal watch-request-atomic staged "$(cat "$WATCH_RENAME_LOG" 2>/dev/null || :)"
+rm "$requests/"*.json "$OPENER_LOG"
+started_at=$(date +%s)
+"$scripts/watch.sh" --reveal "$special" >/dev/null
+reveal_url=$(sed -n '2p' "$OPENER_LOG")
+equal watch-new-reveal-argv "$(printf 'open\n%s' "$reveal_url")" "$(cat "$OPENER_LOG")"
+case "$reveal_url" in "$expected_url"'&request='*'&reveal=1') ;; *) fail watch-new-reveal-url ;; esac
+python3 "$WATCH_FIXTURE" check watch-new-reveal-request "$special" "$started_at" reveal
 rm "$requests/"*.json "$OPENER_LOG"
 
 inactive_data="$work/inactive-status"
@@ -616,8 +626,8 @@ check_request watch-linux-request "$special"
 rm "$requests/"*.json "$OPENER_LOG"
 
 RAVEN_TEST_REQUEST_MOVE_FAIL=1 "$scripts/watch.sh" "$special" >/dev/null
-equal watch-write-failure-opener open "$(first < "$OPENER_LOG")"
-equal watch-write-failure "$expected_url" "$(sed -n '2p' "$OPENER_LOG")"
+# No request written: the app will ask, so the link comes forward (no -g) for its dialog.
+equal watch-write-failure "$(printf 'open\n%s' "$expected_url")" "$(cat "$OPENER_LOG")"
 [ -z "$(ls -A "$requests")" ] || fail 'watch-write-failure-leftover'
 rm "$OPENER_LOG"
 RAVEN_TEST_KERNEL=Linux RAVEN_TEST_HANDLER=raven.desktop CONTEXT_RAVEN_MIRROR='' "$scripts/watch.sh" "$special" >/dev/null

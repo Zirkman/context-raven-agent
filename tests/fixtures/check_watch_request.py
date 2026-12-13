@@ -28,7 +28,7 @@ def capture(url):
         print(json.dumps(observed), file=log)
 
 
-def check(label, expected_path, started_at):
+def check(label, expected_path, started_at, reveal=""):
     log = Path(os.environ["WATCH_OPEN_LOG"])
     observed = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
     url = observed["url"]
@@ -39,6 +39,8 @@ def check(label, expected_path, started_at):
     except (ValueError, AssertionError):
         sys.exit(f"FAIL {label}-id: opener did not get a lowercase UUIDv4")
     expected_url = f"contextraven://watch?path={quote(expected_path, safe='')}&request={request}"
+    if reveal == "reveal":
+        expected_url += "&reveal=1"
     if url != expected_url:
         sys.exit(f"FAIL {label}-url: opener got a different path or query")
     if "body" not in observed:

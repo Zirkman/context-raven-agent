@@ -418,7 +418,7 @@ function Start-Process {
     param([string] $FilePath, [string] $ArgumentList, [switch] $PassThru, [switch] $Wait, [string] $ErrorAction)
     if ($FilePath -clike 'contextraven://watch?path=*') {
         $watch = @{ Url = $FilePath; Body = $null; RequestFile = $null; OpenedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
-        if ($FilePath -cmatch '&request=([a-f0-9-]+)$') {
+        if ($FilePath -cmatch '&request=([a-f0-9-]+)(&reveal=1)?$') {
             $id = $Matches[1]
             $dataDir = if ($env:CONTEXT_RAVEN_MIRROR) {
                 [IO.Path]::GetDirectoryName($env:CONTEXT_RAVEN_MIRROR)
@@ -514,12 +514,13 @@ function Get-ExpectedWatchUrl ([string] $Path) {
     })
 }
 
-function Assert-WatchRequest ([string] $Path, [long] $StartedAt) {
+function Assert-WatchRequest ([string] $Path, [long] $StartedAt, [bool] $Reveal = $false) {
     $watch = $fixtureState.watch
-    if ($watch.Url -cnotmatch '&request=([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$') {
+    $suffix = if ($Reveal) { '&reveal=1' } else { '' }
+    if ($watch.Url -cnotmatch ('&request=([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})' + $suffix + '$')) {
         throw 'FAIL windows-watch-request-id: opener did not get a lowercase UUIDv4'
     }
-    Assert-Equal windows-watch-request-url ((Get-ExpectedWatchUrl $Path) + '&request=' + $Matches[1]) $watch.Url
+    Assert-Equal windows-watch-request-url ((Get-ExpectedWatchUrl $Path) + '&request=' + $Matches[1] + $suffix) $watch.Url
     if ($null -eq $watch.Body) { throw 'FAIL windows-watch-request-before-open: matching request file missing at opener entry' }
     try { $request = $watch.Body | ConvertFrom-Json -ErrorAction Stop }
     catch { throw 'FAIL windows-watch-request-json: invalid JSON' }
@@ -643,7 +644,7 @@ try {
     $url = Get-ExpectedWatchUrl $special
     Assert-Equal watch-url $url (& "$scripts/watch.ps1" --print-url $special)
     Assert-Equal watch-covered 'This folder is watched.' (& "$scripts/watch.ps1" --print-url $watched)
-    Assert-Equal watch-reveal (Get-ExpectedWatchUrl $watched) (& "$scripts/watch.ps1" --print-url --reveal $watched)
+    Assert-Equal watch-reveal ((Get-ExpectedWatchUrl $watched) + '&reveal=1') (& "$scripts/watch.ps1" --print-url --reveal $watched)
     Assert-Equal watch-preview-only 0 $fixtureState.handoffs.Count
     $requests = Join-Path $work 'watch-requests'
     Assert-Equal windows-watch-preview-request $false ([IO.Directory]::Exists($requests))
@@ -665,6 +666,10 @@ try {
     & "$scripts/open.ps1" "$work/no.md"
     Assert-Equal open-missing 2 $LASTEXITCODE
     Assert-Equal open-only-two-handoffs 2 $fixtureState.handoffs.Count
+
+    $startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    & "$scripts/watch.ps1" --reveal $special | Out-Null
+    Assert-WatchRequest $special $startedAt $true
 
     $inactiveData = Join-Path $work 'inactive-status'
     [void] [IO.Directory]::CreateDirectory($inactiveData)
@@ -711,7 +716,7 @@ try {
         & "$scripts/watch.ps1" --reveal $covered.InputPath | Out-Null
         $label = 'windows-watch-reveal-' + $covered.Status
         Assert-Equal "$label-handoff" ($handoffs + 1) $fixtureState.handoffs.Count
-        Assert-Equal $label (Get-ExpectedWatchUrl $covered.Path) $fixtureState.watch.Url
+        Assert-Equal $label ((Get-ExpectedWatchUrl $covered.Path) + '&reveal=1') $fixtureState.watch.Url
         Assert-Equal "$label-request" $false ([IO.Directory]::Exists($defaultRequests))
     }
     & "$scripts/watch.ps1" $special | Out-Null
