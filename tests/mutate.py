@@ -874,16 +874,16 @@ MUTATIONS.update({
 WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
     "windows-policy-codex-prompt": (
-        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n', '', "windows-prompt-first",
+        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n', '', "windows-prompt-output",
     ),
     "windows-policy-codex-session": (
         "plugins/context-raven/.codex-plugin/plugin.json", '-ExecutionPolicy Bypass -File', '-File', "windows-codex-hook-exists",
     ),
     "windows-policy-claude-ps-prompt": (
-        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-first",
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-exit",
     ),
     "windows-policy-claude-ps-session": (
-        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-seen-session-start-exists",
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-exit",
     ),
     "windows-policy-claude-sh-prompt": (
         "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-prompt",
