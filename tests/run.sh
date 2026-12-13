@@ -948,6 +948,20 @@ printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger
     equal seen-codex-hook-opt-out '' "$(sh -c "$codex_auto_command")"
     sh -c "$codex_seen_command"
     equal seen-codex-hook-opt-out-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
+    # Codex on macOS runs a hook in the user's shell (zsh by default), and zsh parses the whole
+    # command before it runs any of it: the PowerShell lines after `exit 0` must parse there too.
+    for hook_shell in bash zsh; do
+        command -v "$hook_shell" >/dev/null 2>&1 || { printf '%s\n' "SKIP Codex hooks in $hook_shell (not installed)"; continue; }
+        rm -f "$codex_data/agents/codex.json"
+        code=0
+        output=$("$hook_shell" -c "$codex_seen_command" 2>&1) || code=$?
+        equal "seen-codex-hook-$hook_shell-output" '' "$output"
+        equal "seen-codex-hook-$hook_shell-exit" 0 "$code"
+        [ -f "$codex_data/agents/codex.json" ] || fail "seen-codex-hook-$hook_shell-stamp"
+        code=0
+        output=$("$hook_shell" -c "$codex_auto_command" 2>&1) || code=$?
+        equal "seen-codex-hook-auto-$hook_shell-exit" 0 "$code"
+    done
 )
 printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity once'
 
