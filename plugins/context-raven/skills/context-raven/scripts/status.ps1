@@ -126,11 +126,12 @@ function Get-RavenSeenClient ([string] $ScriptDirectory) {
     if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'codex') { return 'codex' }
     if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'antigravity') { return 'antigravity' }
     if ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) { return 'claude-code' }
-    if ($env:CODEX_THREAD_ID) { return 'codex' }
+    # A host shell also passes its variables to scripts in an ordinary checkout.
+    if ($env:CODEX_THREAD_ID -and $ScriptDirectory -match '[\\/]\.codex[\\/]plugins[\\/]') { return 'codex' }
     if ("$ScriptDirectory;${env:PLUGIN_ROOT}" -match '[\\/]\.gemini[\\/](config|antigravity-ide)[\\/]plugins[\\/]') {
         return 'antigravity'
     }
-    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT) { return 'claude-code' }
+    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT -and $ScriptDirectory -match '[\\/]\.claude[\\/]plugins[\\/]') { return 'claude-code' }
     return 'unknown'
 }
 
