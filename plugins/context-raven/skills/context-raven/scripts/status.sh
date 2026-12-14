@@ -421,19 +421,18 @@ raven_seen_client() {
     # PLUGIN_ROOT is shared by non-Claude plugin hosts. The hook uses the same veto.
     elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
         printf '%s\n' claude-code
-    elif [ -n "${CODEX_THREAD_ID:-}" ]; then
-        printf '%s\n' codex
     else
+        # A host shell also passes its variables to scripts in an ordinary checkout.
+        if [ -n "${CODEX_THREAD_ID:-}" ]; then
+            case "$1" in */.codex/plugins/*) printf '%s\n' codex; return ;; esac
+        fi
         case "$1:${PLUGIN_ROOT:-}" in
-            */.gemini/config/plugins/*|*/.gemini/antigravity-ide/plugins/*) printf '%s\n' antigravity ;;
-            *)
-                if [ -n "${CLAUDECODE:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
-                    printf '%s\n' claude-code
-                else
-                    printf '%s\n' unknown
-                fi
-                ;;
+            */.gemini/config/plugins/*|*/.gemini/antigravity-ide/plugins/*) printf '%s\n' antigravity; return ;;
         esac
+        if [ -n "${CLAUDECODE:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
+            case "$1" in */.claude/plugins/*) printf '%s\n' claude-code; return ;; esac
+        fi
+        printf '%s\n' unknown
     fi
 }
 

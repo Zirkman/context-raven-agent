@@ -292,7 +292,14 @@ function Test-Seen ($Work) {
 
         $env:CLAUDECODE = '1'
         $env:CODEX_THREAD_ID = 'fixture'
-        $statusScript = Join-Path $scripts 'status.ps1'
+        foreach ($clientName in 'claude', 'codex') {
+            $cache = Join-Path $Work ".$clientName/plugins/cache"
+            [void] [IO.Directory]::CreateDirectory($cache)
+            Copy-Item -LiteralPath $plugin -Destination $cache -Recurse -Force
+        }
+        $codexStatus = Join-Path $Work '.codex/plugins/cache/context-raven/skills/context-raven/scripts/status.ps1'
+        $claudeStatus = Join-Path $Work '.claude/plugins/cache/context-raven/skills/context-raven/scripts/status.ps1'
+        $statusScript = $codexStatus
         $activityLink = Join-Path $Work 'seen-original-activity.json'
         $oldActivity = [IO.File]::ReadAllText($projectActivity)
         [void] (New-Item -ItemType HardLink -Path $activityLink -Value $projectActivity)
@@ -357,6 +364,46 @@ function Test-Seen ($Work) {
         $env:CLAUDECODE = $null
         $env:PLUGIN_ROOT = $null
         $env:CODEX_THREAD_ID = $null
+        $statusScript = Join-Path $scripts 'status.ps1'
+        foreach ($clientName in 'claude', 'codex') {
+            if ($clientName -eq 'claude') {
+                $installed = $claudeStatus
+                $other = $codexStatus
+                $env:CLAUDECODE = '1'
+            } else {
+                $installed = $codexStatus
+                $other = $claudeStatus
+                $env:CODEX_THREAD_ID = 'fixture'
+            }
+            foreach ($kind in 'repo', 'other', 'manual') {
+                $label = "windows-seen-$clientName-$kind"
+                $caseData = Join-Path $Work $label
+                $env:CONTEXT_RAVEN_MIRROR = Join-Path $caseData 'mirror.json'
+                switch ($kind) {
+                    'repo' { & $statusScript --help | Out-Null }
+                    'other' { & $other --help | Out-Null }
+                    'manual' {
+                        $env:CLAUDECODE = $null
+                        $env:CODEX_THREAD_ID = $null
+                        & $installed --help | Out-Null
+                    }
+                }
+                $caseAgents = Join-Path $caseData 'agents'
+                $stamp = Join-Path $caseAgents 'unknown.json'
+                Assert-Equal $label 'unknown.json' ((Get-ChildItem -LiteralPath $caseAgents -Force).Name -join ',')
+                Assert-Seen $label $stamp unknown $claudeManifest $project $started
+                $caseActivity = [IO.Directory]::GetFiles((Join-Path $caseData 'activity'))
+                Assert-Equal "$label-count" 1 $caseActivity.Length
+                Assert-Activity "$label-activity" $caseActivity[0] $stamp
+            }
+        }
+        $installedData = Join-Path $Work 'seen-installed-claude'
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $installedData 'mirror.json'
+        $env:CLAUDECODE = '1'
+        & $claudeStatus --help | Out-Null
+        Assert-Seen windows-seen-installed-claude (Join-Path $installedData 'agents/claude-code.json') claude-code $claudeManifest $project $started
+        $env:CLAUDECODE = $null
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
         $agy = Join-Path $Work '.gemini/config/plugins/context-raven'
         $agySkill = Join-Path $agy 'skills/context-raven'
         [void] [IO.Directory]::CreateDirectory($agySkill)
@@ -924,12 +971,14 @@ try {
     [IO.File]::WriteAllBytes($image, [byte[]] (137, 80, 78, 71, 13, 10, 26, 10))
     $claudeManifest = Join-Path $scripts '../../../.claude-plugin/plugin.json'
     $claudeVersion = ([IO.File]::ReadAllText($claudeManifest) | ConvertFrom-Json).version
-    $expectedPlugin = "$claudeVersion $([char]0x00B7) claude-code"
+    $expectedPlugin = "$claudeVersion $([char]0x00B7) unknown"
+    $previousSeenClient = $env:CONTEXT_RAVEN_SEEN_CLIENT
     $previousClaudeCode = $env:CLAUDECODE
     $previousClaudeRoot = $env:CLAUDE_PLUGIN_ROOT
     $previousPluginRoot = $env:PLUGIN_ROOT
     $previousCodexThread = $env:CODEX_THREAD_ID
     try {
+        $env:CONTEXT_RAVEN_SEEN_CLIENT = $null
         $env:CLAUDECODE = '1'
         $env:CLAUDE_PLUGIN_ROOT = $null
         $env:PLUGIN_ROOT = $null
@@ -944,6 +993,7 @@ try {
         Assert-Equal feedback-send 0 $LASTEXITCODE
         Assert-Equal feedback-http 'HTTP 200' $response[0]
     } finally {
+        $env:CONTEXT_RAVEN_SEEN_CLIENT = $previousSeenClient
         $env:CLAUDECODE = $previousClaudeCode
         $env:CLAUDE_PLUGIN_ROOT = $previousClaudeRoot
         $env:PLUGIN_ROOT = $previousPluginRoot
