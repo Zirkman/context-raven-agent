@@ -551,8 +551,10 @@ activity = data / "activity"
 record = activity / name
 expected = work / "prompt-expected.json"
 claude = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
-codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text())["hooks"]["hooks"]
-agy = json.loads((plugin / "hooks.json").read_text())["context-raven"]
+codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text()).get("hooks", {}).get("hooks")
+assert codex, "FAIL codex-manifest-hooks"
+agy = json.loads((plugin / "hooks.json").read_text()).get("context-raven")
+assert agy, "FAIL antigravity-hooks-layout"
 assert claude.get("UserPromptSubmit"), "FAIL prompt-claude-hook"
 commands = {client: config["UserPromptSubmit"][0]["hooks"][0]["command"]
             for client, config in (("claude-code", claude), ("codex", codex))}

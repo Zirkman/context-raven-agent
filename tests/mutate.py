@@ -182,7 +182,7 @@ MUTATIONS = {
     ),
     "codex-hook-client-ignored": (
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
-        "seen-codex-hook-agent-writes",
+        "prompt-codex-record",
     ),
     "codex-hook-async": (
         "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,\n              "async": true,', "codex-hook-fields",
