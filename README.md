@@ -72,6 +72,10 @@ codex mcp add contextraven --url https://mcp.contextraven.com/ && codex mcp logi
 
 Claude.ai and other clients: https://www.contextraven.com/mcp
 
+With the server connected, two agents, for example one on your computer and one in the cloud, can
+exchange messages through notes. Ask yours to agree on something with the other one: it sets up a
+note for each, gives you a text for the second agent and waits for the answer.
+
 ## Update
 
 In Claude Code, enable automatic updates for the marketplace under `/plugin`
