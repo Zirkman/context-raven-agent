@@ -295,7 +295,7 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
 
 function Test-Seen ($Work) {
     $envNames = @('CLAUDE_PLUGIN_ROOT', 'CLAUDECODE', 'PLUGIN_ROOT', 'CODEX_THREAD_ID', 'CONTEXT_RAVEN_MIRROR',
-        'CONTEXT_RAVEN_SEEN_CLIENT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR')
+        'CONTEXT_RAVEN_SEEN_CLIENT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR')
     $saved = @{}
     foreach ($name in $envNames) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -401,6 +401,8 @@ function Test-Seen ($Work) {
         }
         $codexStatus = Join-Path $Work '.codex/plugins/cache/context-raven/skills/context-raven/scripts/status.ps1'
         $claudeStatus = Join-Path $Work '.claude/plugins/cache/context-raven/skills/context-raven/scripts/status.ps1'
+        $env:CODEX_HOME = Join-Path $Work '.codex'
+        $env:CLAUDE_CONFIG_DIR = Join-Path $Work '.claude'
         $statusScript = $codexStatus
         $activityLink = Join-Path $Work 'seen-original-activity.json'
         $oldActivity = [IO.File]::ReadAllText($projectActivity)
@@ -505,7 +507,24 @@ function Test-Seen ($Work) {
         $env:CLAUDECODE = '1'
         & $claudeStatus --help | Out-Null
         Assert-Seen windows-seen-installed-claude (Join-Path $installedData 'agents/claude-code.json') claude-code $claudeManifest $project $started
+        # A marketplace clone beside the cache is not the installed plugin.
+        $marketplace = Join-Path $Work '.claude/plugins/marketplaces'
+        [void] [IO.Directory]::CreateDirectory($marketplace)
+        Copy-Item -LiteralPath $plugin -Destination $marketplace -Recurse -Force
+        $marketplaceData = Join-Path $Work 'seen-claude-marketplace'
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $marketplaceData 'mirror.json'
+        & (Join-Path $marketplace 'context-raven/skills/context-raven/scripts/status.ps1') --help | Out-Null
+        Assert-Equal windows-seen-claude-marketplace 'unknown.json' ((Get-ChildItem -LiteralPath (Join-Path $marketplaceData 'agents') -Force).Name -join ',')
         $env:CLAUDECODE = $null
+        # A Git variable that the session inherited must not name another project.
+        $otherProject = Join-Path $Work 'seen inherited git'
+        & git.exe init -q $otherProject
+        if ($LASTEXITCODE -ne 0) { throw 'FAIL windows-seen-inherited-git-fixture' }
+        $inheritedData = Join-Path $Work 'seen-inherited-git-data'
+        $env:CONTEXT_RAVEN_MIRROR = Join-Path $inheritedData 'mirror.json'
+        $env:GIT_DIR = Join-Path $otherProject '.git'
+        try { & $statusScript --help | Out-Null } finally { $env:GIT_DIR = $null }
+        Assert-Seen windows-seen-inherited-git (Join-Path $inheritedData 'agents/unknown.json') unknown $claudeManifest $project $started
         $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
         $agy = Join-Path $Work '.gemini/config/plugins/context-raven'
         $agySkill = Join-Path $agy 'skills/context-raven'

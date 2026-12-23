@@ -152,7 +152,8 @@ These hooks update only the project activity record, and only if it is missing o
 The shell scripts round `lastSeen` down to whole seconds. When two writes race,
 the recorded time can go backwards by milliseconds. For commands outside hooks,
 the plugin uses a Claude Code or Codex session variable only when the script runs
-from the matching installation path (`.claude/plugins/` or `.codex/plugins/`).
+from the installed copy in that client's plugin cache (`plugins/cache` in `~/.claude` or
+`~/.codex`, or in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`).
 A manual run from a checkout still records Git project activity. With only an
 inherited session variable, it writes `agents/unknown.json` and labels feedback
 as `unknown`.

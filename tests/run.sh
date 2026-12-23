@@ -36,7 +36,7 @@ export WATCH_FIXTURE="$fixtures/check_watch_request.py"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
-unset CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK CONTEXT_RAVEN_SEEN_CLIENT
+unset CODEX_HOME CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK CONTEXT_RAVEN_SEEN_CLIENT
 mkdir -p "$HOME/Applications/Context Raven.app" "$work/bin"
 for command in open xdg-open; do
     cat > "$work/bin/$command" <<'STUB'
@@ -373,7 +373,7 @@ STUB
         sh -c "$seen_hook_command"
     equal seen-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
         "$(cat "$work/seen-powershell-args")"
-    prompt_hook_command=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])' "$plugin/hooks/hooks.json")
+    prompt_hook_command=$(python3 -c 'import json,sys; hook = json.load(open(sys.argv[1]))["hooks"].get("UserPromptSubmit"); assert hook, "FAIL prompt-claude-hook"; print(hook[0]["hooks"][0]["command"])' "$plugin/hooks/hooks.json")
     OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/prompt-powershell-args" \
         sh -c "$prompt_hook_command"
     equal prompt-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--prompt" \
@@ -468,6 +468,35 @@ Use an existing directory with a single-line path.' "$output"
     data="$work/seen-installed-claude"
     CLAUDECODE=1 CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$claude_scripts/status.sh" --help >/dev/null
     check_seen seen-installed-claude "$data/agents/claude-code.json" claude-code "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+
+    # The host's folder may be a link or lie elsewhere. A marketplace clone beside the cache is not installed.
+    linked="$work/linked host home"
+    mkdir -p "$linked" "$work/dotfiles"
+    for host in codex claude; do
+        if [ "$host" = claude ]; then marker=CLAUDECODE=1; home=CLAUDE_CONFIG_DIR; client=claude-code; else
+            marker=CODEX_THREAD_ID=fixture; home=CODEX_HOME; client=codex; fi
+        moved="$work/dotfiles/$host"
+        mkdir -p "$moved/plugins/cache" "$moved/plugins/marketplaces"
+        cp -R "$plugin" "$moved/plugins/cache/"
+        cp -R "$plugin" "$moved/plugins/marketplaces/"
+        ln -s "$moved" "$linked/.$host"
+        data="$work/seen-$host-linked-home"
+        env "$marker" HOME="$linked" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$linked/.$host/plugins/cache/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-linked-home" "$client.json" "$(ls -A "$data/agents")"
+        data="$work/seen-$host-custom-home"
+        env "$marker" "$home=$moved" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$moved/plugins/cache/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-custom-home" "$client.json" "$(ls -A "$data/agents")"
+        data="$work/seen-$host-marketplace"
+        env "$marker" "$home=$moved" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$moved/plugins/marketplaces/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-marketplace" unknown.json "$(ls -A "$data/agents")"
+    done
+    # A Git variable that the session inherited must not name another project.
+    data="$work/seen-inherited-git"
+    GIT_DIR="$second/.git" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$scripts/status.sh" --help >/dev/null
+    check_seen seen-inherited-git "$data/agents/unknown.json" unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
 
     # Antigravity's converted package has its own manifest alongside the skill.
     agy="$work/.gemini/config/plugins/context-raven"

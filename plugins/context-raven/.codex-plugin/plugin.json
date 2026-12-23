@@ -33,7 +33,7 @@
             {
               "type": "command",
               "timeout": 10,
-              "command": "echo @'\n' > /dev/null\nenv CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --prompt >/dev/null 2>&1; exit 0\n: '\n'@ > $null\n$env:CONTEXT_RAVEN_SEEN_CLIENT = 'codex'\nSet-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n$null = & \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt *> $null\nexit 0",
+              "command": "echo @'\n' > /dev/null\nenv CONTEXT_RAVEN_SEEN_CLIENT=codex sh \"$PLUGIN_ROOT/skills/context-raven/scripts/status.sh\" --prompt >/dev/null 2>&1; exit 0\n: '\n'@ > $null\n$env:CONTEXT_RAVEN_SEEN_CLIENT = 'codex'\nSet-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force *> $null\n$null = & \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt *> $null\nexit 0",
               "async": true
             }
           ]

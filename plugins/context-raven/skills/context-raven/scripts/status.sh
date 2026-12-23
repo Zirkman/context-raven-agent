@@ -422,6 +422,13 @@ raven_json() {
     '
 }
 
+# True when script folder $1 lies in the plugin cache of host folder $2, also through a link.
+raven_in_plugin_cache() (
+    cache=$(cd -P -- "$2/plugins/cache" 2>/dev/null && pwd -P) || exit 1
+    case "$1" in "$cache"/*) exit 0 ;; esac
+    exit 1
+)
+
 raven_seen_client() {
     # Codex plugin hooks set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT but not CODEX_THREAD_ID,
     # so the plugin's Codex hook names its client. The Antigravity hook does the same, because
@@ -435,14 +442,16 @@ raven_seen_client() {
         printf '%s\n' claude-code
     else
         # A host shell also passes its variables to scripts in an ordinary checkout.
-        if [ -n "${CODEX_THREAD_ID:-}" ]; then
-            case "$1" in */.codex/plugins/*) printf '%s\n' codex; return ;; esac
+        # Only the installed copy counts: a marketplace clone lies beside the cache.
+        if [ -n "${CODEX_THREAD_ID:-}" ] && raven_in_plugin_cache "$1" "${CODEX_HOME:-$HOME/.codex}"; then
+            printf '%s\n' codex; return
         fi
         case "$1:${PLUGIN_ROOT:-}" in
             */.gemini/config/plugins/*|*/.gemini/antigravity-ide/plugins/*) printf '%s\n' antigravity; return ;;
         esac
-        if [ -n "${CLAUDECODE:-}" ] && [ -z "${PLUGIN_ROOT:-}" ]; then
-            case "$1" in */.claude/plugins/*) printf '%s\n' claude-code; return ;; esac
+        if [ -n "${CLAUDECODE:-}" ] && [ -z "${PLUGIN_ROOT:-}" ] &&
+            raven_in_plugin_cache "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then
+            printf '%s\n' claude-code; return
         fi
         printf '%s\n' unknown
     fi
@@ -472,13 +481,14 @@ raven_plugin_version() (
 )
 
 raven_write_seen() (
+    # Inherited Git variables name another repository than the session's folder.
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
     mirror=$(raven_mirror_path)
     [ -n "$mirror" ] || exit 1
     data_dir=$(dirname -- "$mirror") || exit 1
     if [ "${2-}" = --prompt ]; then
         [ -d "$data_dir" ] && [ -w "$data_dir" ] || exit 0
         if [ "${3-}" = --hook-input ]; then
-            unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
             project=$(head -c 65536 | raven_json hook-input) && cd -P -- "$project" || exit 0
         fi
     fi

@@ -78,36 +78,46 @@ MUTATIONS = {
         "status.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "seen-mode",
     ),
     "seen-codex-skip-path": (
-        "status.sh", '*/.codex/plugins/*)',
-        '*)', "seen-codex-repo",
+        "status.sh", ' && raven_in_plugin_cache "$1" "${CODEX_HOME:-$HOME/.codex}"; then', '; then', "seen-codex-repo",
     ),
     "seen-no-codex-client": (
-        "status.sh", '*/.codex/plugins/*)',
-        'never)', "seen-codex",
+        "status.sh", ' && raven_in_plugin_cache "$1" "${CODEX_HOME:-$HOME/.codex}"; then', ' && false; then', "seen-codex",
+    ),
+    "seen-cache-unresolved": (
+        "status.sh", 'cache=$(cd -P -- "$2/plugins/cache" 2>/dev/null && pwd -P) || exit 1', 'cache=$2/plugins/cache',
+        "seen-codex-linked-home",
+    ),
+    "seen-cache-marketplace": (
+        "status.sh", '"$2/plugins/cache" 2>', '"$2/plugins" 2>', "seen-claude-marketplace",
+    ),
+    "seen-codex-ignore-home": (
+        "status.sh", '"${CODEX_HOME:-$HOME/.codex}"', '"$HOME/.codex"', "seen-codex-custom-home",
+    ),
+    "seen-claude-ignore-home": (
+        "status.sh", '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', '"$HOME/.claude"', "seen-claude-custom-home",
+    ),
+    "seen-inherited-git-dir": (
+        "status.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "seen-inherited-git",
     ),
     "seen-codex-skip-env": (
         "status.sh", '[ -n "${CODEX_THREAD_ID:-}" ]',
         'true', "seen-claude-other",
     ),
     "seen-codex-any-host": (
-        "status.sh", '*/.codex/plugins/*)',
-        '*/.*/plugins/*)', "seen-codex-other",
+        "status.sh", '"${CODEX_HOME:-$HOME/.codex}"', '"$HOME/.claude"', "seen-codex",
     ),
     "seen-claude-skip-path": (
-        "status.sh", '*/.claude/plugins/*)',
-        '*)', "seen-claude-repo",
+        "status.sh", ' &&\n            raven_in_plugin_cache "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then', '; then', "seen-claude-repo",
     ),
     "seen-no-claude-client": (
-        "status.sh", '*/.claude/plugins/*)',
-        'never)', "seen-installed-claude",
+        "status.sh", 'raven_in_plugin_cache "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', 'false', "seen-installed-claude",
     ),
     "seen-claude-skip-env": (
         "status.sh", '[ -n "${CLAUDECODE:-}" ]',
         'true', "seen-claude-manual",
     ),
     "seen-claude-any-host": (
-        "status.sh", '*/.claude/plugins/*)',
-        '*/.*/plugins/*)', "seen-claude-other",
+        "status.sh", '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', '"$HOME/.codex"', "seen-claude-other",
     ),
     "seen-no-antigravity-client": (
         "status.sh", "plugins/*) printf '%s\\n' antigravity", "plugins/*) printf '%s\\n' unknown", "seen-antigravity",
@@ -146,8 +156,8 @@ MUTATIONS = {
         '      {\n        "matcher": "startup",\n        "hooks": [', "seen-hook-startup-only",
     ),
     "seen-hook-git-bash": (
-        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
-        "Windows_NT) powershell.exe -File", "seen-hook-git-bash",
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -ExecutionPolicy",
+        "Windows_NT) powershell.exe -ExecutionPolicy", "seen-hook-git-bash",
     ),
     "seen-codex-hook-double": (
         "plugins/context-raven/.codex-plugin/plugin.json", "env CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh", "env sh", "seen-codex-hook-auto-blocking",
@@ -903,16 +913,16 @@ MUTATIONS.update({
 WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
     "windows-policy-codex-prompt": (
-        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force\n', '', "windows-prompt-output",
+        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force *> $null\n', '', "windows-prompt-output",
     ),
     "windows-policy-codex-session": (
         "plugins/context-raven/.codex-plugin/plugin.json", '-ExecutionPolicy Bypass -File', '-File', "windows-codex-hook-exists",
     ),
     "windows-policy-claude-ps-prompt": (
-        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-exit",
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force', '', "windows-prompt-exit",
     ),
     "windows-policy-claude-ps-session": (
-        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; ', '', "windows-prompt-exit",
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force', '', "windows-prompt-exit",
     ),
     "windows-policy-claude-sh-prompt": (
         "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-prompt",
@@ -1018,11 +1028,11 @@ WINDOWS_MUTATIONS = {
         "windows-seen-mode",
     ),
     "windows-seen-codex-skip-path": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
         '', "windows-seen-codex-repo",
     ),
     "windows-seen-no-codex-client": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
         ' -and $false', "windows-seen-codex-exists",
     ),
     "windows-seen-codex-skip-env": (
@@ -1030,15 +1040,15 @@ WINDOWS_MUTATIONS = {
         '$true -and', "windows-seen-claude-other",
     ),
     "windows-seen-codex-any-host": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
-        " -and $ScriptDirectory -match '[\\\\/]\\.(codex|claude)[\\\\/]plugins[\\\\/]'", "windows-seen-codex-other",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
+        " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')", "windows-seen-codex-exists",
     ),
     "windows-seen-claude-skip-path": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
         '', "windows-seen-claude-repo",
     ),
     "windows-seen-no-claude-client": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
         ' -and $false', "windows-seen-installed-claude-exists",
     ),
     "windows-seen-claude-skip-env": (
@@ -1046,8 +1056,14 @@ WINDOWS_MUTATIONS = {
         '$true -and', "windows-seen-claude-manual",
     ),
     "windows-seen-claude-any-host": (
-        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
-        " -and $ScriptDirectory -match '[\\\\/]\\.(codex|claude)[\\\\/]plugins[\\\\/]'", "windows-seen-claude-other",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
+        " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')", "windows-seen-claude-other",
+    ),
+    "windows-seen-cache-marketplace": (
+        "status.ps1", "'plugins/cache'", "'plugins'", "windows-seen-claude-marketplace",
+    ),
+    "windows-seen-inherited-git-dir": (
+        "status.ps1", "$start.EnvironmentVariables.Remove($name)", "$null", "windows-seen-inherited-git",
     ),
     "windows-seen-no-antigravity-client": (
         "status.ps1", "\n        return 'antigravity'", "\n        return 'unknown'", "windows-seen-antigravity-exists",
@@ -1073,8 +1089,8 @@ WINDOWS_MUTATIONS = {
         "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') \"$id-$client\"", "windows-seen-activity-same-root",
     ),
     "windows-seen-hook-git-bash": (
-        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
-        "Windows_NT) powershell.exe -File", "windows-seen-hook-git-bash",
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -ExecutionPolicy",
+        "Windows_NT) powershell.exe -ExecutionPolicy", "windows-seen-hook-git-bash",
     ),
     "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
     "windows-status-ignore-inactive": (

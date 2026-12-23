@@ -120,6 +120,15 @@ function Get-RavenMirrorPath {
     }
 }
 
+# True when the script folder lies in the host's plugin cache, also through a link.
+function Test-RavenPluginCache ([string] $ScriptDirectory, [string] $HostDirectory, [string] $DefaultName) {
+    try {
+        if (!$HostDirectory) { $HostDirectory = Join-Path $env:USERPROFILE $DefaultName }
+        $cache = Get-RavenDirectory (Join-Path $HostDirectory 'plugins/cache')
+        return (Get-RavenDirectory $ScriptDirectory).StartsWith("$cache\", [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
 function Get-RavenSeenClient ([string] $ScriptDirectory) {
     # A Codex or Antigravity hook names its client, as in status.sh (raven_seen_client): both hosts
     # set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT, and Codex sets no thread ID before a session has one.
@@ -127,17 +136,20 @@ function Get-RavenSeenClient ([string] $ScriptDirectory) {
     if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'antigravity') { return 'antigravity' }
     if ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) { return 'claude-code' }
     # A host shell also passes its variables to scripts in an ordinary checkout.
-    if ($env:CODEX_THREAD_ID -and $ScriptDirectory -match '[\\/]\.codex[\\/]plugins[\\/]') { return 'codex' }
+    # Only the installed copy counts: a marketplace clone lies beside the cache.
+    if ($env:CODEX_THREAD_ID -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')) { return 'codex' }
     if ("$ScriptDirectory;${env:PLUGIN_ROOT}" -match '[\\/]\.gemini[\\/](config|antigravity-ide)[\\/]plugins[\\/]') {
         return 'antigravity'
     }
-    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT -and $ScriptDirectory -match '[\\/]\.claude[\\/]plugins[\\/]') { return 'claude-code' }
+    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')) { return 'claude-code' }
     return 'unknown'
 }
 
 function Invoke-RavenGitQuery ([string] $Git, [string] $Directory, [string] $Arguments) {
     $start = [Diagnostics.ProcessStartInfo]::new($Git, $Arguments)
     $start.WorkingDirectory = $Directory
+    # Inherited Git variables name another repository than the session's folder.
+    foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR') { $start.EnvironmentVariables.Remove($name) }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
