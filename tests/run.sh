@@ -317,6 +317,14 @@ assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-activity-mode"
 PY
 }
 
+for host in claude codex; do
+    cache="$HOME/.$host/plugins/cache"
+    mkdir -p "$cache"
+    cp -R "$repo/plugins/context-raven" "$cache/"
+done
+codex_scripts="$HOME/.codex/plugins/cache/context-raven/skills/context-raven/scripts"
+claude_scripts="$HOME/.claude/plugins/cache/context-raven/skills/context-raven/scripts"
+
 (
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
     plugin="$repo/plugins/context-raven"
@@ -369,7 +377,7 @@ STUB
     before=$(milliseconds)
     cp "$project_activity" "$work/seen-activity-original"
     (
-        CODEX_THREAD_ID=test CLAUDECODE=1 PLUGIN_ROOT="$plugin" "$scripts/status.sh" --help >/dev/null
+        CODEX_THREAD_ID=test CLAUDECODE=1 PLUGIN_ROOT="$plugin" "$codex_scripts/status.sh" --help >/dev/null
         cmp -s "$work/seen-activity-original" - <&3 || fail 'seen-activity-atomic'
     ) 3< "$project_activity"
     codex_stamp="$agents/codex.json"
@@ -381,7 +389,7 @@ STUB
         (
             cd "$location"
             rm "$codex_stamp"
-            CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null
+            CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null
         )
         check_seen seen-main-worktree "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" "$project" "$before"
         check_activity seen-activity-main-worktree "$project_activity" "$codex_stamp"
@@ -389,7 +397,7 @@ STUB
     second="$work/second-project"
     git init -q "$second"
     cp "$project_activity" "$work/seen-activity-original"
-    (cd "$second" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    (cd "$second" && CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null)
     set -- "$activity/"*.json
     equal seen-activity-two-roots 2 "$#"
     cmp -s "$work/seen-activity-original" "$project_activity" || fail 'seen-activity-first-root-overwritten'
@@ -399,7 +407,7 @@ STUB
     expected_activity_names=$(ls -A "$activity" | paste -sd ',' -)
 
     # Keep an open handle to the old stamp while the script publishes the new one.
-    python3 - "$codex_stamp" "$scripts/status.sh" "$work/no-git" <<'PY'
+    python3 - "$codex_stamp" "$codex_scripts/status.sh" "$work/no-git" <<'PY'
 from pathlib import Path
 import os
 import subprocess
@@ -417,16 +425,44 @@ assert sorted(p.name for p in path.parent.iterdir()) == ["claude-code.json", "co
 PY
     check_seen seen-codex-outside-git "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
     equal seen-activity-outside-git "$expected_activity_names" "$(ls -A "$activity" | paste -sd ',' -)"
-    (cd "$work/seen-bare-linked" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    (cd "$work/seen-bare-linked" && CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null)
     check_seen seen-bare-linked "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
     cp "$codex_stamp" "$work/seen-codex-original"
     code=0
-    output=$(RAVEN_TEST_SEEN_MOVE_FAIL=1 CODEX_THREAD_ID=test "$scripts/status.sh" a b 2>&1) || code=$?
+    output=$(RAVEN_TEST_SEEN_MOVE_FAIL=1 CODEX_THREAD_ID=test "$codex_scripts/status.sh" a b 2>&1) || code=$?
     equal seen-failed-rename-exit 2 "$code"
     equal seen-failed-rename-output 'status=unknown root=
 Use an existing directory with a single-line path.' "$output"
     cmp -s "$work/seen-codex-original" "$codex_stamp" || fail 'seen-failed-rename altered the previous stamp'
     equal seen-failed-rename-cleanup 2 "$(find "$agents" -type f | wc -l | tr -d ' ')"
+
+    # Each run gets empty data so a prior stamp cannot satisfy the assertion.
+    for host in claude codex; do
+        if [ "$host" = claude ]; then
+            marker=CLAUDECODE=1
+            installed=$claude_scripts
+            other=$codex_scripts
+        else
+            marker=CODEX_THREAD_ID=fixture
+            installed=$codex_scripts
+            other=$claude_scripts
+        fi
+        for location in repo other manual; do
+            data="$work/seen-$host-$location"
+            label="seen-$host-$location"
+            case "$location" in
+                repo) env "$marker" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$scripts/status.sh" --help >/dev/null ;;
+                other) env "$marker" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$other/status.sh" --help >/dev/null ;;
+                manual) CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$installed/status.sh" --help >/dev/null ;;
+            esac
+            equal "$label" unknown.json "$(ls -A "$data/agents")"
+            check_seen "$label" "$data/agents/unknown.json" unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+            check_activity "$label-activity" "$data/activity/"*.json "$data/agents/unknown.json"
+        done
+    done
+    data="$work/seen-installed-claude"
+    CLAUDECODE=1 CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$claude_scripts/status.sh" --help >/dev/null
+    check_seen seen-installed-claude "$data/agents/claude-code.json" claude-code "$plugin/.claude-plugin/plugin.json" "$project" "$before"
 
     # Antigravity's converted package has its own manifest alongside the skill.
     agy="$work/.gemini/config/plugins/context-raven"
@@ -951,7 +987,7 @@ printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     mkdir "$work/codex-flagless-project"
     git init -q "$work/codex-flagless-project"
-    (cd "$work/codex-flagless-project" && CODEX_THREAD_ID=test sh "$scripts/auto-watch.sh" >/dev/null)
+    (cd "$work/codex-flagless-project" && CODEX_THREAD_ID=test sh "$codex_scripts/auto-watch.sh" >/dev/null)
     equal seen-auto-watch-flagless-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
@@ -1148,7 +1184,7 @@ request_count() { awk -v request="$1" 'index($0, "\"" request "\"") { n++ } END 
 
 claude_manifest="$repo/plugins/context-raven/.claude-plugin/plugin.json"
 claude_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$claude_manifest")
-claude_plugin="$claude_version · claude-code"
+manual_plugin="$claude_version · unknown"
 code=0
 summary=$(CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$scripts/feedback.sh" \
     --endpoint "$server_url/no-consent/200" --message "$message" --email "$email" --image "$image") || code=$?
@@ -1158,7 +1194,7 @@ contains feedback-preview-message "$message" "$summary"
 contains feedback-preview-email "Email: $email" "$summary"
 contains feedback-preview-version 'Version: 12.34.56' "$summary"
 contains feedback-preview-platform 'Platform: Darwin 2834-fixture' "$summary"
-printf '%s\n' "$summary" | grep -Fx "Plugin: $claude_plugin" >/dev/null || fail 'feedback-preview-plugin'
+printf '%s\n' "$summary" | grep -Fx "Plugin: $manual_plugin" >/dev/null || fail 'feedback-preview-plugin'
 contains feedback-preview-image "$image (image/png)" "$summary"
 code=0
 "$scripts/feedback.sh" --yes --endpoint "$server_url/invalid-input/200" --message "$message" --email "$email" \
@@ -1198,7 +1234,7 @@ contains feedback-success 'HTTP 200' "$response"
 contains feedback-success-message 'Feedback sent.' "$response"
 equal feedback-success-count 1 "$(request_count /submit/200)"
 python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
-    /submit/200 "$claude_plugin"
+    /submit/200 "$manual_plugin"
 
 feedback_plugin="$work/feedback-plugin"
 feedback_scripts="$feedback_plugin/skills/context-raven/scripts"
@@ -1220,7 +1256,7 @@ CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$no_manifest_scripts/feedback.sh" --yes
     --endpoint "$server_url/submit-no-manifest/200" --message "$message" --email "$email" --image "$image" >/dev/null ||
     fail 'feedback-no-manifest-send'
 python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
-    /submit-no-manifest/200 'unknown · claude-code'
+    /submit-no-manifest/200 'unknown · unknown'
 
 for http in 429 503 400 200-invalid; do
     code=0

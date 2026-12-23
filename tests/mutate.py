@@ -49,9 +49,37 @@ MUTATIONS = {
     "seen-public-mode": (
         "status.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "seen-mode",
     ),
+    "seen-codex-skip-path": (
+        "status.sh", '*/.codex/plugins/*)',
+        '*)', "seen-codex-repo",
+    ),
     "seen-no-codex-client": (
-        "status.sh", 'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' codex',
-        'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' unknown', "seen-codex",
+        "status.sh", '*/.codex/plugins/*)',
+        'never)', "seen-codex",
+    ),
+    "seen-codex-skip-env": (
+        "status.sh", '[ -n "${CODEX_THREAD_ID:-}" ]',
+        'true', "seen-claude-other",
+    ),
+    "seen-codex-any-host": (
+        "status.sh", '*/.codex/plugins/*)',
+        '*/.*/plugins/*)', "seen-codex-other",
+    ),
+    "seen-claude-skip-path": (
+        "status.sh", '*/.claude/plugins/*)',
+        '*)', "seen-claude-repo",
+    ),
+    "seen-no-claude-client": (
+        "status.sh", '*/.claude/plugins/*)',
+        'never)', "seen-installed-claude",
+    ),
+    "seen-claude-skip-env": (
+        "status.sh", '[ -n "${CLAUDECODE:-}" ]',
+        'true', "seen-claude-manual",
+    ),
+    "seen-claude-any-host": (
+        "status.sh", '*/.claude/plugins/*)',
+        '*/.*/plugins/*)', "seen-claude-other",
     ),
     "seen-no-antigravity-client": (
         "status.sh", "plugins/*) printf '%s\\n' antigravity", "plugins/*) printf '%s\\n' unknown", "seen-antigravity",
@@ -107,8 +135,8 @@ MUTATIONS = {
         "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks"', '"hooks"', "codex-hook-startup-only",
     ),
     "codex-seen-hook-every-start": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
-        '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
+        "plugins/context-raven/.codex-plugin/plugin.json", '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,',
+        '{\n          "matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,',
         "codex-seen-hook-every-start",
     ),
     "codex-hook-no-client": (
@@ -119,16 +147,17 @@ MUTATIONS = {
         "seen-codex-hook-agent-writes",
     ),
     "codex-hook-async": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 5,\n              "async": true,', "codex-hook-fields",
+        "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,\n              "async": true,', "codex-hook-fields",
     ),
-    "codex-seen-hook-default-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 600,', "codex-hook-timeout"),
-    "codex-auto-hook-no-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 10,', "", "codex-hook-timeout"),
+    "codex-seen-hook-default-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 600,', "codex-hook-timeout"),
+    "codex-auto-hook-no-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",', "codex-hook-timeout"),
     "codex-auto-hook-prints": (
         "plugins/context-raven/.codex-plugin/plugin.json", 'auto-watch.sh\\" >/dev/null 2>&1; exit 0', 'auto-watch.sh\\"', "seen-codex-hook-silent-handoff",
     ),
     "codex-hook-exit-status": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null 2>&1',
-        "seen-codex-hook-empty-root-exit",
+        # Since the sh/PowerShell polyglot (#32), sh then reaches the PowerShell half and prints.
+        "seen-codex-hook-empty-root-output",
     ),
     "codex-hook-stderr": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null; exit 0',
@@ -267,7 +296,7 @@ MUTATIONS = {
         "watch.sh", "RAVEN_REQUEST_PATH=$dir", "RAVEN_REQUEST_PATH=$dir/other", "watch-request-json",
     ),
     "watch-request-no-id": (
-        "watch.sh", 'url="$url&request=${request%.json}"', ":", "watch-request-id",
+        "watch.sh", 'url="$url&request=${request%.json}"', ":", "watch-silent-url",
     ),
     "watch-request-seconds": ("watch.sh", 'createdAt="${seconds}000"', 'createdAt="$seconds"', "watch-request-timestamp"),
     "watch-request-direct-write": (
@@ -930,12 +959,40 @@ WINDOWS_MUTATIONS = {
         "status.ps1", "Set-Acl -LiteralPath $tempFile -AclObject $acl -ErrorAction Stop", "",
         "windows-seen-mode",
     ),
+    "windows-seen-codex-skip-path": (
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
+        '', "windows-seen-codex-repo",
+    ),
     "windows-seen-no-codex-client": (
-        "status.ps1", "if ($env:CODEX_THREAD_ID) { return 'codex' }",
-        "if ($env:CODEX_THREAD_ID) { return 'unknown' }", "windows-seen-codex-exists",
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
+        ' -and $false', "windows-seen-codex-exists",
+    ),
+    "windows-seen-codex-skip-env": (
+        "status.ps1", '$env:CODEX_THREAD_ID -and',
+        '$true -and', "windows-seen-claude-other",
+    ),
+    "windows-seen-codex-any-host": (
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.codex[\\\\/]plugins[\\\\/]'",
+        " -and $ScriptDirectory -match '[\\\\/]\\.(codex|claude)[\\\\/]plugins[\\\\/]'", "windows-seen-codex-other",
+    ),
+    "windows-seen-claude-skip-path": (
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
+        '', "windows-seen-claude-repo",
+    ),
+    "windows-seen-no-claude-client": (
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
+        ' -and $false', "windows-seen-installed-claude-exists",
+    ),
+    "windows-seen-claude-skip-env": (
+        "status.ps1", '$env:CLAUDECODE -and',
+        '$true -and', "windows-seen-claude-manual",
+    ),
+    "windows-seen-claude-any-host": (
+        "status.ps1", " -and $ScriptDirectory -match '[\\\\/]\\.claude[\\\\/]plugins[\\\\/]'",
+        " -and $ScriptDirectory -match '[\\\\/]\\.(codex|claude)[\\\\/]plugins[\\\\/]'", "windows-seen-claude-other",
     ),
     "windows-seen-no-antigravity-client": (
-        "status.ps1", "return 'antigravity'", "return 'unknown'", "windows-seen-antigravity-exists",
+        "status.ps1", "\n        return 'antigravity'", "\n        return 'unknown'", "windows-seen-antigravity-exists",
     ),
     "windows-seen-skip-hook-guard": (
         "plugins/context-raven/hooks/hooks.json", " -and !$env:PLUGIN_ROOT", "",

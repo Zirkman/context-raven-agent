@@ -146,8 +146,12 @@ updates one `activity/<id>.json` per root with `projectRoot`, `lastSeen` and
 `client`. Both files stay on the computer.
 
 The shell scripts round `lastSeen` down to whole seconds. When two writes race,
-the recorded time can go backwards by milliseconds. A nested agent, such as
-Claude Code started inside a Codex shell, may be recorded as Codex.
+the recorded time can go backwards by milliseconds. For commands outside hooks,
+the plugin uses a Claude Code or Codex session variable only when the script runs
+from the matching installation path (`.claude/plugins/` or `.codex/plugins/`).
+A manual run from a checkout still records Git project activity. With only an
+inherited session variable, it writes `agents/unknown.json` and labels feedback
+as `unknown`.
 
 In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
 They record `agents/codex.json` at session start, even when auto-watch is off, and run
