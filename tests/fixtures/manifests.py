@@ -125,6 +125,8 @@ for index, name in enumerate(names):
     assert skill.startswith(f"---\nname: {name}\ndescription: ")
     # Keep the skill within its loading budget and preserve its safety rules.
     assert len(skill.splitlines()) <= 145
+    for guide in ("writing.md", "notes.md"):
+        assert f"read `{guide}`" in skill and (repo / base / "skills" / name / guide).is_file(), f"FAIL skill-guide {guide}"
     check_installation_offer(skill)
 assert len(versions) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", next(iter(versions))), "FAIL manifest-versions differ"
 assert not (repo / "plugins/context-raven/.mcp.json").exists()

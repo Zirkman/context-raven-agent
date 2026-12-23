@@ -1,6 +1,6 @@
 ---
 name: context-raven
-description: Use to present a local file for review or when the user asks to watch a project, check if a folder is watched, open a file, choose where file types open, or send feedback in Context Raven.
+description: Use to present a local file for review or when the user asks to watch a project, check if a folder is watched, open a file, choose where file types open, or send feedback in Context Raven. Also use when the user wants two agents to exchange messages through Context Raven notes.
 ---
 
 # Context Raven desktop
@@ -49,7 +49,7 @@ The installer supports Apple silicon Macs, Windows x64, and Windows 11 on ARM.
 Continue after `result=installed`. If `launched=false`, tell the user the app could not launch.
 On refusal or an unsupported platform, relay the details and give the download link and any file path.
 
-Never ask for cloud sign-in for local folders. For sharing notes, other devices or the cloud vault, offer the Context Raven MCP server. The user runs the command and the client handles sign-in.
+Never ask for cloud sign-in for local folders. For sharing notes, other devices or the cloud vault, offer the Context Raven MCP server. The user runs the command and the client handles sign-in. To work with another agent through cloud notes, or to wait for a change of one, read `notes.md`.
 
 - Claude Code: `claude mcp add --transport http contextraven https://mcp.contextraven.com/`
 - Codex: `codex mcp add contextraven --url https://mcp.contextraven.com/ && codex mcp login contextraven`
