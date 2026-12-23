@@ -200,6 +200,7 @@ raven_json() {
                 if (scope == "platforms" && key == dir) child = "artifact"
                 if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
                 if (scope == "plugin-manifest" && key == "version") child = "artifact-version"
+                if (scope == "activity" && key == "lastSeen") child = "last-seen"
                 if (scope == "hook-input" && !string_has_nul && (key == "cwd" || key == "workspacePaths")) {
                     if (hook_seen[key]++) return 0
                     child = key == "cwd" ? "hook-cwd" : "hook-workspaces"
@@ -247,6 +248,13 @@ raven_json() {
                 return take("{") && object_value(scope, depth)
             if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences" || scope == "hook-input")
                 return take("{") && object_value(scope, depth)
+            if (scope == "activity") return take("{") && object_value(scope, depth)
+            if (scope == "last-seen") {
+                if (last_seen != "" || !match(substr(json, pos), /^[0-9]+/)) return 0
+                last_seen = substr(json, pos, RLENGTH)
+                pos += RLENGTH
+                return 1
+            }
             if (scope == "hook-workspaces") return c == "[" ? take("[") && array_value(scope, depth) : value("", depth)
             if (scope == "hook-cwd" || scope == "hook-workspace") {
                 if (c != "\"") return value("", depth)
@@ -387,6 +395,10 @@ raven_json() {
                 if (has_preference_version && !has_version) exit 3
                 if (!has_version || !has_off || bad_off) exit 1
                 print_open_preferences()
+            } else if (mode == "activity") {
+                # Shell time is rounded down to seconds. Accept milliseconds in this second.
+                now = ENVIRON["RAVEN_JSON_DIR"] + 0
+                if (last_seen == "" || last_seen + 0 < now - 3600000 || last_seen + 0 > now + 999) exit 1
             } else if (mode == "hook-input") {
                 if (hook_cwd == "") hook_cwd = hook_workspace
                 if (hook_cwd == "") exit 1
@@ -463,6 +475,13 @@ raven_write_seen() (
     mirror=$(raven_mirror_path)
     [ -n "$mirror" ] || exit 1
     data_dir=$(dirname -- "$mirror") || exit 1
+    if [ "${2-}" = --prompt ]; then
+        [ -d "$data_dir" ] && [ -w "$data_dir" ] || exit 0
+        if [ "${3-}" = --hook-input ]; then
+            unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+            project=$(head -c 65536 | raven_json hook-input) && cd -P -- "$project" || exit 0
+        fi
+    fi
     agents="$data_dir/agents"
     client=$(raven_seen_client "$1")
     version=$(raven_plugin_version "$1" "$client") || exit 1
@@ -488,11 +507,17 @@ raven_write_seen() (
         }
     ') || exit 1
     result=0
-    raven_write_seen_file "$agents" "$client" \
-        "{\"client\":\"$client\",\"pluginVersion\":\"$version\",\"lastSeen\":$seen,\"projectRoot\":$root_json}" || result=1
+    if [ "${2-}" != --prompt ]; then
+        raven_write_seen_file "$agents" "$client" \
+            "{\"client\":\"$client\",\"pluginVersion\":\"$version\",\"lastSeen\":$seen,\"projectRoot\":$root_json}" || result=1
+    fi
     if [ -n "$root" ]; then
         checksum=$(printf '%s' "$root" | cksum) || exit 1
         id="${checksum%% *}-${checksum##* }"
+        record="$data_dir/activity/$id.json"
+        if [ "${2-}" = --prompt ] && [ -f "$record" ] && raven_json activity "$seen" < "$record"; then
+            exit 0
+        fi
         raven_write_seen_file "$data_dir/activity" "$id" \
             "{\"projectRoot\":$root_json,\"lastSeen\":$seen,\"client\":\"$client\"}" || result=1
     fi
@@ -536,6 +561,10 @@ raven_status_main() {
 case ${0##*/} in
     status.sh)
         script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || script_dir=
+        if [ "${1-}" = --prompt ]; then
+            [ -n "$script_dir" ] && raven_write_seen "$script_dir" "$@" >/dev/null 2>&1
+            exit 0
+        fi
         if [ -n "$script_dir" ]; then raven_write_seen "$script_dir" >/dev/null 2>&1 || :; fi
         if [ "$#" -eq 1 ] && [ "$1" = --session-start ]; then exit 0; fi
         raven_status_main "$@"

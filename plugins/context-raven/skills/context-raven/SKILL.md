@@ -142,4 +142,4 @@ touch "$config/auto-watch-diagnostic"  # Include temp folders
 rm -f "$config/auto-watch-diagnostic"  # Skip temp folders
 ```
 
-Claude Code, Codex and Antigravity session start and the install, status, watch, open and feedback commands record local agent activity when a plugin manifest is present. A manual run from a checkout still records Git project activity. Inherited Claude Code or Codex session variables alone leave the client as `unknown`. See the README.
+Claude Code, Codex and Antigravity session start and the install, status, watch, open and feedback commands record local agent activity when a plugin manifest is present. A manual run from a checkout still records Git project activity. Inherited Claude Code or Codex session variables alone leave the client as `unknown`. Claude Code and Codex check project activity on `UserPromptSubmit`. Antigravity checks before each model call (`PreInvocation`). These checks update only missing project activity records or those older than an hour. See the README.

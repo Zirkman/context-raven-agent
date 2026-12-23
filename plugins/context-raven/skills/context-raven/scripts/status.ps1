@@ -221,12 +221,13 @@ function Get-RavenPluginVersion ([string] $ScriptDirectory, [string] $Client) {
     } catch { }
 }
 
-function Write-RavenSeen ([string] $ScriptDirectory) {
+function Write-RavenSeen ([string] $ScriptDirectory, [switch] $Prompt) {
     try {
         $mirror = Get-RavenMirrorPath
         if (!$mirror) { return }
         $mirror = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirror)
         $dataDirectory = [IO.Path]::GetDirectoryName($mirror)
+        if ($Prompt -and ![IO.Directory]::Exists($dataDirectory)) { return }
         $client = Get-RavenSeenClient $ScriptDirectory
         $version = Get-RavenPluginVersion $ScriptDirectory $client
         if (!$version) { return }
@@ -235,17 +236,28 @@ function Write-RavenSeen ([string] $ScriptDirectory) {
         # PowerShell 5.1 writes as {} in ConvertTo-Json; the app reads projectRoot as a string or null.
         try { $root = Get-RavenGitRoot; if ($root) { $projectRoot = [string] $root } } catch { }
         $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
-            client = $client
-            pluginVersion = $version
-            lastSeen = $lastSeen
-            projectRoot = $projectRoot
+        if (!$Prompt) {
+            Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
+                client = $client
+                pluginVersion = $version
+                lastSeen = $lastSeen
+                projectRoot = $projectRoot
+            }
         }
         if ($projectRoot) {
             $hash = [Security.Cryptography.SHA256]::Create()
             try {
                 $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectRoot))).Replace('-', '')
             } finally { $hash.Dispose() }
+            if ($Prompt) {
+                $file = Join-Path $dataDirectory "activity/$id.json"
+                if ([IO.File]::Exists($file)) {
+                    try {
+                        $previous = ([IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop).lastSeen
+                        if ($previous -is [long] -and $previous -ge ($lastSeen - 3600000) -and $previous -le $lastSeen) { return }
+                    } catch { }
+                }
+            }
             Write-RavenSeenFile (Join-Path $dataDirectory 'activity') $id @{
                 projectRoot = $projectRoot
                 lastSeen = $lastSeen
@@ -291,6 +303,10 @@ function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
 # The desktop commands dot-source these functions.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if ($args.Count -eq 1 -and $args[0] -ceq '--prompt') {
+    Write-RavenSeen $PSScriptRoot -Prompt *> $null
+    exit 0
+}
 Write-RavenSeen $PSScriptRoot *> $null
 if ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }
 
