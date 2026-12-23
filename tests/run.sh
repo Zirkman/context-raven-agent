@@ -1265,6 +1265,13 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(cwd=sys.argv[1])))' "$agy_project")")
     printf '%s' "$payload" | git_env >/dev/null
     check_seen antigravity-hook-git-env-project "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
+    # The handoff asks Git too: a project not asked for yet is sent although the variables name another one.
+    mkdir "$work/agy-git-env"
+    git init -q "$work/agy-git-env"
+    rm -f "$OPENER_LOG"
+    printf '{"cwd":"%s"}' "$work/agy-git-env" | git_env >/dev/null
+    [ -s "$OPENER_LOG" ] || fail 'antigravity-hook-git-env-handoff'
+    check_request antigravity-hook-git-env-request "$work/agy-git-env"
 
     # The JSON may arrive late or never. The record must not wait for it, and the hook must end when the pipe closes.
     rm -rf "$agy_data/agents" "$agy_data/activity"

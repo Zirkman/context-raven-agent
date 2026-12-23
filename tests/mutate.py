@@ -216,7 +216,7 @@ MUTATIONS = {
     "antigravity-hook-no-client": ("plugins/context-raven/hooks.json", "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh", "env sh", "antigravity-hook-stamp"),
     "antigravity-hook-client-ignored": (
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
-        "antigravity-hook-stamp",
+        "prompt-antigravity-project",
     ),
     "antigravity-hook-prints": ("plugins/context-raven/hooks.json", ">/dev/null 2>&1; echo", "; echo", "antigravity-hook-stdout"),
     "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
@@ -229,10 +229,10 @@ MUTATIONS = {
     ),
     "antigravity-hook-workspace-first": (
         "status.sh", 'if (hook_cwd == "") hook_cwd = hook_workspace', 'if (hook_workspace != "") hook_cwd = hook_workspace',
-        "antigravity-hook-request",
+        "prompt-antigravity-cwd",
     ),
     "antigravity-hook-no-workspace-fallback": (
-        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "antigravity-hook-workspace-fallback",
+        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "prompt-antigravity-refresh",
     ),
     "antigravity-hook-relative-cwd": (
         "status.sh", 'if (!string_has_nul && substr(s, 1, 1) == "/" && index(s, "\\n") == 0) {',
@@ -250,7 +250,7 @@ MUTATIONS = {
         "auto-watch.sh", 'cd -P -- "$project"', 'cd -- "$project"', "antigravity-hook-symlink-dotdot",
     ),
     "antigravity-hook-git-env": (
-        "auto-watch.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
+        "auto-watch.sh", "unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
     ),
     "antigravity-hook-no-first-record": (
         "auto-watch.sh", '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
@@ -297,7 +297,7 @@ MUTATIONS = {
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',
-        "seen-app-missing-config",
+        "prompt-extra-files",
     ),
     "encode-spaces": ("watch.sh", 'if (char ~ /^[A-Za-z0-9._~-]$/)', 'if (byte != 32)', "watch-url"),
     "status-no-separator": ("status.sh", 'prefix = root "/"', "prefix = root", "status-sibling"),

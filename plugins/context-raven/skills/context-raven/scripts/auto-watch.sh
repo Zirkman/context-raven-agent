@@ -4,10 +4,11 @@ exec 2>/dev/null
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 # shellcheck source=status.sh
 . "$script_dir/status.sh"
+# Inherited Git variables would point Git at another repository than the session's folder.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 if [ "${1-}" = --hook-input ]; then
     # Antigravity runs a plugin hook in the plugin's own folder and sends the session's working
-    # folder as JSON on stdin. The caller's Git variables would point Git at another repository.
-    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+    # folder as JSON on stdin.
     # Record the client first, with no project and no call to Git: the JSON can arrive late or never.
     raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :
     # No usable project: nothing else to do. -P resolves a symlink before a following "..".
