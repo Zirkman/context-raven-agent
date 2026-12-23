@@ -523,7 +523,9 @@ function Test-Seen ($Work) {
         $inheritedData = Join-Path $Work 'seen-inherited-git-data'
         $env:CONTEXT_RAVEN_MIRROR = Join-Path $inheritedData 'mirror.json'
         $env:GIT_DIR = Join-Path $otherProject '.git'
-        try { & $statusScript --help | Out-Null } finally { $env:GIT_DIR = $null }
+        # From a subfolder: with GIT_DIR alone, Git calls the current folder the root.
+        Push-Location (Join-Path $project 'child')
+        try { & $statusScript --help | Out-Null } finally { $env:GIT_DIR = $null; Pop-Location }
         Assert-Seen windows-seen-inherited-git (Join-Path $inheritedData 'agents/unknown.json') unknown $claudeManifest $project $started
         $env:CONTEXT_RAVEN_MIRROR = Join-Path $data 'mirror.json'
         $agy = Join-Path $Work '.gemini/config/plugins/context-raven'

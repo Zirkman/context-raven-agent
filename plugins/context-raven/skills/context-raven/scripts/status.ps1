@@ -125,7 +125,7 @@ function Test-RavenPluginCache ([string] $ScriptDirectory, [string] $HostDirecto
     try {
         if (!$HostDirectory) { $HostDirectory = Join-Path $env:USERPROFILE $DefaultName }
         $cache = Get-RavenDirectory (Join-Path $HostDirectory 'plugins/cache')
-        return (Get-RavenDirectory $ScriptDirectory).StartsWith("$cache\", [StringComparison]::OrdinalIgnoreCase)
+        return (Get-RavenDirectory $ScriptDirectory).StartsWith($cache.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
     } catch { return $false }
 }
 

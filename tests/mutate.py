@@ -88,7 +88,7 @@ MUTATIONS = {
         "seen-codex-linked-home",
     ),
     "seen-cache-marketplace": (
-        "status.sh", '"$2/plugins/cache" 2>', '"$2/plugins" 2>', "seen-claude-marketplace",
+        "status.sh", '"$2/plugins/cache" 2>', '"$2/plugins" 2>', "seen-codex-marketplace",
     ),
     "seen-codex-ignore-home": (
         "status.sh", '"${CODEX_HOME:-$HOME/.codex}"', '"$HOME/.codex"', "seen-codex-custom-home",
