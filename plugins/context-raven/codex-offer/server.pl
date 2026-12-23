@@ -37,14 +37,14 @@ my $row_text = {type => 'string'};
 my $document = { type => 'object', required => [qw(path label)], additionalProperties => JSON::PP::false, properties => $fields };
 my $offer = {
     name => 'offer_markdown',
-    description => 'Offer local Markdown documents in one clickable row. For multiple documents send files, an ordered array of existing absolute paths and distinct short labels. For one file send path and label. Write labels, heading and hide in the language you use with the user. For English, omit heading and hide to use View: and Hide. The user chooses which document to open.',
+    description => 'Offer local Markdown documents in one clickable row. For multiple documents send files, an ordered array of existing absolute paths and distinct short labels. For one file send path and label. Write labels, heading and hide in the language you use with the user. For English, omit heading and hide to use View: and Hide. The user chooses which document to open. To open a local file in the app yourself, use the open command in the Context Raven skill.',
     inputSchema => { type => 'object', additionalProperties => JSON::PP::false,
                      properties => { %$fields, heading => $row_text, hide => $row_text,
                                      files => { type => 'array', minItems => 1, maxItems => $max_files, items => $document } } },
     _meta => $ui,
 };
 my $open = {
-    name => 'open_offer', description => 'Open the file bound to this card.',
+    name => 'open_offer', description => 'Open only the file bound to this card. To open a local file in the app, use the open command in the Context Raven skill.',
     inputSchema => { type => 'object', required => ['id'], additionalProperties => JSON::PP::false,
                      properties => { id => $string, index => {type => 'integer', minimum => 0} } },
     _meta => { ui => { visibility => ['app'] }, 'openai/widgetAccessible' => JSON::PP::true },

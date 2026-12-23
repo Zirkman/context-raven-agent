@@ -190,6 +190,9 @@ the feedback by email. The request includes image filenames as attachment
 names. Project names, local paths and other file contents stay local unless
 you include them in the message or attachments.
 
+In Codex, if the sandbox blocks feedback or a dashboard style guide download,
+the agent asks for approval to run the same command outside the sandbox.
+
 Besides feedback, the plugin makes two other kinds of network request. One
 downloads the app installer from downloads.contextraven.com, and only after
 you agree. The other is a plain `GET` of the public dashboard style guide from
