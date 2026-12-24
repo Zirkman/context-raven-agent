@@ -62,6 +62,7 @@ with HTTPServer(("127.0.0.1", 0), Handler) as server:
     partial = ready.with_name(ready.name + ".partial")
     partial.write_text(str(server.server_port), encoding="utf-8")
     os.replace(partial, ready)
-    deadline = time.monotonic() + 120
+    # Only for a run that died without stopping the server: a slow Windows run takes over two minutes.
+    deadline = time.monotonic() + 600
     while not server.stopping and time.monotonic() < deadline:
         server.handle_request()

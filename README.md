@@ -144,10 +144,19 @@ has no working tree here. From a linked worktree it uses the parent of the
 shared Git directory if the common repository is non-bare. The plugin also
 updates one `activity/<id>.json` per root with `projectRoot`, `lastSeen` and
 `client`. Both files stay on the computer.
+Claude Code and Codex check project activity when you submit a prompt (`UserPromptSubmit`).
+Antigravity checks before each model call (`PreInvocation`), which can happen several times per turn.
+These hooks update only the project activity record, and only if it is missing or its
+`lastSeen` is more than an hour old.
 
 The shell scripts round `lastSeen` down to whole seconds. When two writes race,
-the recorded time can go backwards by milliseconds. A nested agent, such as
-Claude Code started inside a Codex shell, may be recorded as Codex.
+the recorded time can go backwards by milliseconds. For commands outside hooks,
+the plugin uses a Claude Code or Codex session variable only when the script runs
+from the installed copy in that client's plugin cache (`plugins/cache` in `~/.claude` or
+`~/.codex`, or in `CLAUDE_CONFIG_DIR` or `CODEX_HOME`).
+A manual run from a checkout still records Git project activity. With only an
+inherited session variable, it writes `agents/unknown.json` and labels feedback
+as `unknown`.
 
 In Codex, the plugin declares its own `SessionStart` hooks in `.codex-plugin/plugin.json`.
 They record `agents/codex.json` at session start, even when auto-watch is off, and run
@@ -156,18 +165,19 @@ open **Settings → Hooks** (or **Review hooks** in the composer when it appears
 terminal, run `/hooks`. Codex asks you to approve them again after each plugin update
 ([OpenAI: plugin-bundled hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)). Until then Codex is
 recorded only when its agent runs a skill script. The hooks use `sh` on macOS and Linux.
-On Windows, the status hook calls `status.ps1` in Windows PowerShell. A live Codex
+On Windows, the status hook calls `status.ps1` in Windows PowerShell. Group Policy execution policies (`MachinePolicy` or `UserPolicy`) can prevent these hooks from running. A live Codex
 session on Windows still needs verification. If you added the `auto-watch.sh` hook to
 `~/.codex/hooks.json` by hand, remove it.
 
 In Antigravity, the plugin declares its own `SessionStart` hook in `hooks.json` at the plugin root.
 Antigravity runs it in the plugin folder and sends the session's working folder as JSON on stdin,
 so the hook reads the project from there. It first records `agents/antigravity.json` without a project,
-then records it again with the project and runs auto-watch, and prints only `{}`. A session whose JSON
-is longer than 64 KB (for example a very long first message) keeps the first record and loses the
-project for that session, because the hook reads at most 64 KB. If Antigravity never closes stdin,
-the hook ends only at its 10-second timeout; the first record is already written. The hook uses `sh` and is tested on macOS; it is not
-written for Windows, where Antigravity runs hooks with `cmd.exe`. I found no approval step for
+then records it again with the project and runs auto-watch. Both Antigravity hooks read at most
+64 KiB from stdin and print only `{}`. If a user message pushes the hook JSON over 64 KiB,
+Antigravity skips the refresh for that turn and refreshes the record on the next turn that fits if an update is due.
+If stdin stays open, `SessionStart` times out after 10 seconds with the first record already written.
+`PreInvocation` has a 2-second timeout. Both hooks use `sh` on macOS. On Windows, where Antigravity
+runs hooks with `cmd.exe`, they only print `{}` and record nothing. I found no approval step for
 plugin hooks in Antigravity 1.5.25, but did not run a signed-in session to confirm it. `agy plugin validate`
 warns that `hooks/hooks.json` is never loaded: that file is the Claude Code hook, and Antigravity reads only the root file.
 
@@ -180,6 +190,9 @@ images you name. The Context Raven team receives
 the feedback by email. The request includes image filenames as attachment
 names. Project names, local paths and other file contents stay local unless
 you include them in the message or attachments.
+
+In Codex, if the sandbox blocks feedback or a dashboard style guide download,
+the agent asks for approval to run the same command outside the sandbox.
 
 Besides feedback, the plugin makes two other kinds of network request. One
 downloads the app installer from downloads.contextraven.com, and only after
@@ -195,7 +208,7 @@ https://www.contextraven.com/privacy
 Run `tests/run.sh` with Python 3, Git and curl available. The feedback check
 uses a loopback HTTP server. The View row tests run when Claude Code is available.
 The Windows runtime checks need PowerShell on
-Windows. Run them with `powershell.exe -NoProfile -File tests/windows.ps1`
+Windows. Run them with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/windows.ps1`
 to check Windows PowerShell 5.1. Use `pwsh` in the same command to check
 PowerShell 7.
 

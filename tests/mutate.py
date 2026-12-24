@@ -15,6 +15,34 @@ SCRIPT_DIR = "plugins/context-raven/skills/context-raven/scripts"
 CURRENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "plugins/context-raven/.codex-plugin/plugin.json")
                              .read_text(encoding="utf-8"))["version"]
 MUTATIONS = {
+    "prompt-no-hook": (
+        "plugins/context-raven/hooks/hooks.json", '"UserPromptSubmit": [', '"UserPromptSubmit": [], "disabled": [',
+        "prompt-claude-hook",
+    ),
+    "prompt-no-antigravity-hook": (
+        "plugins/context-raven/hooks.json", '"PreInvocation": [', '"UserPromptSubmit": [', "prompt-antigravity-hook",
+    ),
+    "prompt-no-throttle": (
+        "status.sh", '&& raven_json activity "$seen" < "$record"', '&& false', "prompt-hour",
+    ),
+    "prompt-ignore-cwd": (
+        "status.sh", 'head -c 65536 | raven_json hook-input',
+        'head -c 65536 | sed \'s/"cwd":/"ignored":/g\' | raven_json hook-input', "prompt-antigravity-cwd",
+    ),
+    "prompt-no-future-bound": (
+        "status.sh", " || last_seen + 0 > now + 999", "", "prompt-future",
+    ),
+    "prompt-short-hour": (
+        "status.sh", "now - 3600000", "now - 60000", "prompt-hour",
+    ),
+    "prompt-write-error": (
+        "status.sh", '"$@" >/dev/null 2>&1\n            exit 0', '"$@" >/dev/null 2>&1\n            exit $?',
+        "prompt-write-error",
+    ),
+    "prompt-noisy": (
+        "plugins/context-raven/hooks/hooks.json", r'--prompt >/dev/null 2>&1 ;;\n    esac',
+        r'--prompt >/dev/null 2>&1; echo noise ;;\n    esac', "prompt-claude-code-output",
+    ),
     # Mutations change one decision at a time and must reach the named assertion.
     "seen-skip-session-start": (
         "status.sh",
@@ -49,9 +77,47 @@ MUTATIONS = {
     "seen-public-mode": (
         "status.sh", 'mv -f -- "$tmp" "$file"', 'chmod 644 "$tmp" && mv -f -- "$tmp" "$file"', "seen-mode",
     ),
+    "seen-codex-skip-path": (
+        "status.sh", ' && raven_in_plugin_cache "$1" "${CODEX_HOME:-$HOME/.codex}"; then', '; then', "seen-codex-repo",
+    ),
     "seen-no-codex-client": (
-        "status.sh", 'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' codex',
-        'elif [ -n "${CODEX_THREAD_ID:-}" ]; then\n        printf \'%s\\n\' unknown', "seen-codex",
+        "status.sh", ' && raven_in_plugin_cache "$1" "${CODEX_HOME:-$HOME/.codex}"; then', ' && false; then', "seen-codex",
+    ),
+    "seen-cache-unresolved": (
+        "status.sh", 'cache=$(cd -P -- "$2/plugins/cache" 2>/dev/null && pwd -P) || exit 1', 'cache=$2/plugins/cache',
+        "seen-codex-linked-home",
+    ),
+    "seen-cache-marketplace": (
+        "status.sh", '"$2/plugins/cache" 2>', '"$2/plugins" 2>', "seen-codex-marketplace",
+    ),
+    "seen-codex-ignore-home": (
+        "status.sh", '"${CODEX_HOME:-$HOME/.codex}"', '"$HOME/.codex"', "seen-codex-custom-home",
+    ),
+    "seen-claude-ignore-home": (
+        "status.sh", '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', '"$HOME/.claude"', "seen-claude-custom-home",
+    ),
+    "seen-inherited-git-dir": (
+        "status.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "seen-inherited-git",
+    ),
+    "seen-codex-skip-env": (
+        "status.sh", '[ -n "${CODEX_THREAD_ID:-}" ]',
+        'true', "seen-claude-other",
+    ),
+    "seen-codex-any-host": (
+        "status.sh", '"${CODEX_HOME:-$HOME/.codex}"', '"$HOME/.claude"', "seen-codex",
+    ),
+    "seen-claude-skip-path": (
+        "status.sh", ' &&\n            raven_in_plugin_cache "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then', '; then', "seen-claude-repo",
+    ),
+    "seen-no-claude-client": (
+        "status.sh", 'raven_in_plugin_cache "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', 'false', "seen-installed-claude",
+    ),
+    "seen-claude-skip-env": (
+        "status.sh", '[ -n "${CLAUDECODE:-}" ]',
+        'true', "seen-claude-manual",
+    ),
+    "seen-claude-any-host": (
+        "status.sh", '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', '"$HOME/.codex"', "seen-claude-other",
     ),
     "seen-no-antigravity-client": (
         "status.sh", "plugins/*) printf '%s\\n' antigravity", "plugins/*) printf '%s\\n' unknown", "seen-antigravity",
@@ -90,8 +156,8 @@ MUTATIONS = {
         '      {\n        "matcher": "startup",\n        "hooks": [', "seen-hook-startup-only",
     ),
     "seen-hook-git-bash": (
-        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
-        "Windows_NT) powershell.exe -File", "seen-hook-git-bash",
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -ExecutionPolicy",
+        "Windows_NT) powershell.exe -ExecutionPolicy", "seen-hook-git-bash",
     ),
     "seen-codex-hook-double": (
         "plugins/context-raven/.codex-plugin/plugin.json", "env CONTEXT_RAVEN_AUTO_WATCH_HOOK=1 sh", "env sh", "seen-codex-hook-auto-blocking",
@@ -107,8 +173,8 @@ MUTATIONS = {
         "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks"', '"hooks"', "codex-hook-startup-only",
     ),
     "codex-seen-hook-every-start": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
-        '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 5,',
+        "plugins/context-raven/.codex-plugin/plugin.json", '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,',
+        '{\n          "matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,',
         "codex-seen-hook-every-start",
     ),
     "codex-hook-no-client": (
@@ -116,19 +182,20 @@ MUTATIONS = {
     ),
     "codex-hook-client-ignored": (
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = codex ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
-        "seen-codex-hook-agent-writes",
+        "prompt-codex-record",
     ),
     "codex-hook-async": (
-        "plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 5,\n              "async": true,', "codex-hook-fields",
+        "plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,\n              "async": true,', "codex-hook-fields",
     ),
-    "codex-seen-hook-default-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 5,', '"timeout": 600,', "codex-hook-timeout"),
-    "codex-auto-hook-no-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"timeout": 10,', "", "codex-hook-timeout"),
+    "codex-seen-hook-default-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '{\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 600,', "codex-hook-timeout"),
+    "codex-auto-hook-no-timeout": ("plugins/context-raven/.codex-plugin/plugin.json", '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",\n              "timeout": 10,', '"matcher": "startup",\n          "hooks": [\n            {\n              "type": "command",', "codex-hook-timeout"),
     "codex-auto-hook-prints": (
         "plugins/context-raven/.codex-plugin/plugin.json", 'auto-watch.sh\\" >/dev/null 2>&1; exit 0', 'auto-watch.sh\\"', "seen-codex-hook-silent-handoff",
     ),
     "codex-hook-exit-status": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null 2>&1',
-        "seen-codex-hook-empty-root-exit",
+        # Since the sh/PowerShell polyglot (#32), sh then reaches the PowerShell half and prints.
+        "seen-codex-hook-empty-root-output",
     ),
     "codex-hook-stderr": (
         "plugins/context-raven/.codex-plugin/plugin.json", '--session-start >/dev/null 2>&1; exit 0', '--session-start >/dev/null; exit 0',
@@ -149,10 +216,13 @@ MUTATIONS = {
     "antigravity-hook-no-client": ("plugins/context-raven/hooks.json", "env CONTEXT_RAVEN_SEEN_CLIENT=antigravity sh", "env sh", "antigravity-hook-stamp"),
     "antigravity-hook-client-ignored": (
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
-        "antigravity-hook-stamp",
+        "prompt-antigravity-project",
     ),
-    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", ">/dev/null 2>&1; echo", "; echo", "antigravity-hook-stdout"),
-    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
+    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input >/dev/null 2>&1", "auto-watch.sh --hook-input", "antigravity-hook-stdout"),
+    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "echo {} || rem - ; ", "", "antigravity-hook-stdout"),
+    "antigravity-hook-runs-rem": (
+        "plugins/context-raven/hooks.json", "echo {} || rem - ;", "echo {} && rem - 2>/dev/null;", "antigravity-hook-rem-output",
+    ),
     "antigravity-hook-no-input-flag": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input", "auto-watch.sh", "antigravity-hook-request"),
     "antigravity-hook-stays-in-plugin": (
         "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& : || exit 0', "antigravity-hook-request",
@@ -162,10 +232,10 @@ MUTATIONS = {
     ),
     "antigravity-hook-workspace-first": (
         "status.sh", 'if (hook_cwd == "") hook_cwd = hook_workspace', 'if (hook_workspace != "") hook_cwd = hook_workspace',
-        "antigravity-hook-request",
+        "prompt-antigravity-cwd",
     ),
     "antigravity-hook-no-workspace-fallback": (
-        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "antigravity-hook-workspace-fallback",
+        "status.sh", '                if (hook_cwd == "") hook_cwd = hook_workspace\n', "", "prompt-antigravity-refresh",
     ),
     "antigravity-hook-relative-cwd": (
         "status.sh", 'if (!string_has_nul && substr(s, 1, 1) == "/" && index(s, "\\n") == 0) {',
@@ -183,7 +253,7 @@ MUTATIONS = {
         "auto-watch.sh", 'cd -P -- "$project"', 'cd -- "$project"', "antigravity-hook-symlink-dotdot",
     ),
     "antigravity-hook-git-env": (
-        "auto-watch.sh", "    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
+        "auto-watch.sh", "unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR\n", "", "antigravity-hook-git-env",
     ),
     "antigravity-hook-no-first-record": (
         "auto-watch.sh", '    raven_write_seen "$script_dir" --no-project >/dev/null 2>&1 || :\n', "", "antigravity-hook-agent-writes",
@@ -230,7 +300,7 @@ MUTATIONS = {
     ),
     "seen-app-missing-extra-config": (
         "status.sh", 'mkdir -p -- "$1" || exit 1', 'mkdir -p -- "$1" "$1/../extra-config" || exit 1',
-        "seen-app-missing-config",
+        "prompt-extra-files",
     ),
     "encode-spaces": ("watch.sh", 'if (char ~ /^[A-Za-z0-9._~-]$/)', 'if (byte != 32)', "watch-url"),
     "status-no-separator": ("status.sh", 'prefix = root "/"', "prefix = root", "status-sibling"),
@@ -246,7 +316,7 @@ MUTATIONS = {
         "status-escaped-quote",
     ),
     "status-logical-path": (
-        "status.sh", "cd -P --", "cd -L --", "status-canonical",
+        "status.sh", "CDPATH='' cd -P --", "CDPATH='' cd -L --", "status-canonical",
     ),
     "status-missing-is-empty": (
         "status.sh", "'status=unknown root=' 'Start Context Raven", "'status=not-watched root=' 'Start Context Raven",
@@ -267,7 +337,7 @@ MUTATIONS = {
         "watch.sh", "RAVEN_REQUEST_PATH=$dir", "RAVEN_REQUEST_PATH=$dir/other", "watch-request-json",
     ),
     "watch-request-no-id": (
-        "watch.sh", 'url="$url&request=${request%.json}"', ":", "watch-request-id",
+        "watch.sh", 'url="$url&request=${request%.json}"', ":", "watch-silent-url",
     ),
     "watch-request-seconds": ("watch.sh", 'createdAt="${seconds}000"', 'createdAt="$seconds"', "watch-request-timestamp"),
     "watch-request-direct-write": (
@@ -845,6 +915,39 @@ MUTATIONS.update({
 
 WINDOWS_PREFS_READ = '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys'
 WINDOWS_MUTATIONS = {
+    "windows-policy-codex-prompt": (
+        "plugins/context-raven/.codex-plugin/plugin.json", r'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force *> $null\n', '', "windows-prompt-output",
+    ),
+    "windows-policy-codex-session": (
+        "plugins/context-raven/.codex-plugin/plugin.json", '-ExecutionPolicy Bypass -File', '-File', "windows-codex-hook-exists",
+    ),
+    "windows-policy-claude-ps-prompt": (
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force', '', "windows-prompt-exit",
+    ),
+    "windows-policy-claude-ps-session": (
+        "plugins/context-raven/hooks/hooks.json", 'Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force', '', "windows-prompt-exit",
+    ),
+    "windows-policy-claude-sh-prompt": (
+        "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-prompt",
+    ),
+    "windows-policy-claude-sh-session": (
+        "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-session-exists",
+    ),
+    "windows-antigravity-hook-sh-only": (
+        "plugins/context-raven/hooks.json", "echo {} || rem - ; ", "", "windows-antigravity-hook-stderr-SessionStart",
+    ),
+    "windows-prompt-nested": (
+        "plugins/context-raven/.codex-plugin/plugin.json",
+        r'& \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt',
+        r'powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$env:PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt',
+        "windows-prompt-in-process",
+    ),
+    "windows-prompt-no-throttle": (
+        "status.ps1", "if ($previous -is [long] -and", "if ($false -and", "windows-prompt-hour",
+    ),
+    "windows-prompt-no-future-bound": (
+        "status.ps1", " -and $previous -le $lastSeen", "", "windows-prompt-future",
+    ),
     "windows-preferences-allow-duplicate-keys-on-update": (
         "open-preferences.ps1", WINDOWS_PREFS_READ,
         '$record = Read-OpenJson $preferences -RejectDuplicatePreferenceKeys:(!$requested)',
@@ -930,12 +1033,46 @@ WINDOWS_MUTATIONS = {
         "status.ps1", "Set-Acl -LiteralPath $tempFile -AclObject $acl -ErrorAction Stop", "",
         "windows-seen-mode",
     ),
+    "windows-seen-codex-skip-path": (
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
+        '', "windows-seen-codex-repo",
+    ),
     "windows-seen-no-codex-client": (
-        "status.ps1", "if ($env:CODEX_THREAD_ID) { return 'codex' }",
-        "if ($env:CODEX_THREAD_ID) { return 'unknown' }", "windows-seen-codex-exists",
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
+        ' -and $false', "windows-seen-codex-exists",
+    ),
+    "windows-seen-codex-skip-env": (
+        "status.ps1", '$env:CODEX_THREAD_ID -and',
+        '$true -and', "windows-seen-claude-other",
+    ),
+    "windows-seen-codex-any-host": (
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')",
+        " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')", "windows-seen-codex-exists",
+    ),
+    "windows-seen-claude-skip-path": (
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
+        '', "windows-seen-claude-repo",
+    ),
+    "windows-seen-no-claude-client": (
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
+        ' -and $false', "windows-seen-installed-claude-exists",
+    ),
+    "windows-seen-claude-skip-env": (
+        "status.ps1", '$env:CLAUDECODE -and',
+        '$true -and', "windows-seen-claude-manual",
+    ),
+    "windows-seen-claude-any-host": (
+        "status.ps1", " -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')",
+        " -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')", "windows-seen-claude-other",
+    ),
+    "windows-seen-cache-marketplace": (
+        "status.ps1", "'plugins/cache'", "'plugins'", "windows-seen-claude-marketplace",
+    ),
+    "windows-seen-inherited-git-dir": (
+        "status.ps1", "$start.EnvironmentVariables.Remove($name)", "$null", "windows-seen-inherited-git",
     ),
     "windows-seen-no-antigravity-client": (
-        "status.ps1", "return 'antigravity'", "return 'unknown'", "windows-seen-antigravity-exists",
+        "status.ps1", "\n        return 'antigravity'", "\n        return 'unknown'", "windows-seen-antigravity-exists",
     ),
     "windows-seen-skip-hook-guard": (
         "plugins/context-raven/hooks/hooks.json", " -and !$env:PLUGIN_ROOT", "",
@@ -958,8 +1095,8 @@ WINDOWS_MUTATIONS = {
         "Write-RavenSeenFile (Join-Path $dataDirectory 'activity') \"$id-$client\"", "windows-seen-activity-same-root",
     ),
     "windows-seen-hook-git-bash": (
-        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -File",
-        "Windows_NT) powershell.exe -File", "windows-seen-hook-git-bash",
+        "plugins/context-raven/hooks/hooks.json", "Windows_NT) powershell.exe -NoProfile -ExecutionPolicy",
+        "Windows_NT) powershell.exe -ExecutionPolicy", "windows-seen-hook-git-bash",
     ),
     "windows-status-no-marker": ("status.ps1", "        Set-RavenAppMarker Write", "", "windows-status-marker-write"),
     "windows-status-ignore-inactive": (
@@ -1147,7 +1284,7 @@ def checkout(source, target, catalog):
 def run(tree, windows_exe, *, mod=False):
     env = os.environ.copy()
     if windows_exe:
-        command = [windows_exe, "-NoProfile", "-File", "tests/windows.ps1"]
+        command = [windows_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests/windows.ps1"]
     elif mod:
         command = ["claude", "plugin", "test", "plugins/context-raven"]
         env["CLAUDE_CONFIG_DIR"] = str(tree / ".claude-check")
@@ -1190,9 +1327,28 @@ with tempfile.TemporaryDirectory(prefix="context-raven-mutations-") as directory
         shutil.copytree(pristine, tree)
         path = tree / (file if "/" in file else f"{SCRIPT_DIR}/{file}")
         original = path.read_text(encoding="utf-8")
-        if original.count(old) != 1:
+        # SessionStart and later events share command fragments. Keep older mutations
+        # scoped to the original event, still requiring a unique anchor within it.
+        region = original
+        if name.startswith("windows-policy-"):
+            before, separator, after = original.partition('"UserPromptSubmit"')
+            if not separator:
+                raise SystemExit(f"FAIL {name}: event anchor missing")
+            if name.endswith("-prompt"):
+                region = after
+                original = before + separator + after
+                offset = len(before + separator)
+            else:
+                region = before
+                offset = 0
+        elif file.endswith(("hooks.json", "plugin.json")) and not name.startswith(("prompt-", "windows-prompt-")):
+            event = "PreInvocation" if file == "plugins/context-raven/hooks.json" else "UserPromptSubmit"
+            region = original.partition(f'"{event}"')[0]
+        if region.count(old) != 1:
             raise SystemExit(f"FAIL {name}: mutation anchor must occur once")
-        mutated = original.replace(old, new)
+        if not name.startswith("windows-policy-"):
+            offset = 0
+        mutated = original[:offset] + region.replace(old, new) + original[offset + len(region):]
         if name == "status-logical-path":
             mutated = mutated.replace("pwd -P &&", "pwd -L &&")
         backup = parent / (name + ".backup")

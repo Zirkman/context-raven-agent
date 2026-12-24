@@ -120,23 +120,36 @@ function Get-RavenMirrorPath {
     }
 }
 
+# True when the script folder lies in the host's plugin cache, also through a link.
+function Test-RavenPluginCache ([string] $ScriptDirectory, [string] $HostDirectory, [string] $DefaultName) {
+    try {
+        if (!$HostDirectory) { $HostDirectory = Join-Path $env:USERPROFILE $DefaultName }
+        $cache = Get-RavenDirectory (Join-Path $HostDirectory 'plugins/cache')
+        return (Get-RavenDirectory $ScriptDirectory).StartsWith($cache.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
 function Get-RavenSeenClient ([string] $ScriptDirectory) {
     # A Codex or Antigravity hook names its client, as in status.sh (raven_seen_client): both hosts
     # set PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT, and Codex sets no thread ID before a session has one.
     if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'codex') { return 'codex' }
     if ($env:CONTEXT_RAVEN_SEEN_CLIENT -ceq 'antigravity') { return 'antigravity' }
     if ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) { return 'claude-code' }
-    if ($env:CODEX_THREAD_ID) { return 'codex' }
+    # A host shell also passes its variables to scripts in an ordinary checkout.
+    # Only the installed copy counts: a marketplace clone lies beside the cache.
+    if ($env:CODEX_THREAD_ID -and (Test-RavenPluginCache $ScriptDirectory $env:CODEX_HOME '.codex')) { return 'codex' }
     if ("$ScriptDirectory;${env:PLUGIN_ROOT}" -match '[\\/]\.gemini[\\/](config|antigravity-ide)[\\/]plugins[\\/]') {
         return 'antigravity'
     }
-    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT) { return 'claude-code' }
+    if ($env:CLAUDECODE -and !$env:PLUGIN_ROOT -and (Test-RavenPluginCache $ScriptDirectory $env:CLAUDE_CONFIG_DIR '.claude')) { return 'claude-code' }
     return 'unknown'
 }
 
 function Invoke-RavenGitQuery ([string] $Git, [string] $Directory, [string] $Arguments) {
     $start = [Diagnostics.ProcessStartInfo]::new($Git, $Arguments)
     $start.WorkingDirectory = $Directory
+    # Inherited Git variables name another repository than the session's folder.
+    foreach ($name in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR') { $start.EnvironmentVariables.Remove($name) }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
@@ -220,12 +233,13 @@ function Get-RavenPluginVersion ([string] $ScriptDirectory, [string] $Client) {
     } catch { }
 }
 
-function Write-RavenSeen ([string] $ScriptDirectory) {
+function Write-RavenSeen ([string] $ScriptDirectory, [switch] $Prompt) {
     try {
         $mirror = Get-RavenMirrorPath
         if (!$mirror) { return }
         $mirror = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($mirror)
         $dataDirectory = [IO.Path]::GetDirectoryName($mirror)
+        if ($Prompt -and ![IO.Directory]::Exists($dataDirectory)) { return }
         $client = Get-RavenSeenClient $ScriptDirectory
         $version = Get-RavenPluginVersion $ScriptDirectory $client
         if (!$version) { return }
@@ -234,17 +248,28 @@ function Write-RavenSeen ([string] $ScriptDirectory) {
         # PowerShell 5.1 writes as {} in ConvertTo-Json; the app reads projectRoot as a string or null.
         try { $root = Get-RavenGitRoot; if ($root) { $projectRoot = [string] $root } } catch { }
         $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
-            client = $client
-            pluginVersion = $version
-            lastSeen = $lastSeen
-            projectRoot = $projectRoot
+        if (!$Prompt) {
+            Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
+                client = $client
+                pluginVersion = $version
+                lastSeen = $lastSeen
+                projectRoot = $projectRoot
+            }
         }
         if ($projectRoot) {
             $hash = [Security.Cryptography.SHA256]::Create()
             try {
                 $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectRoot))).Replace('-', '')
             } finally { $hash.Dispose() }
+            if ($Prompt) {
+                $file = Join-Path $dataDirectory "activity/$id.json"
+                if ([IO.File]::Exists($file)) {
+                    try {
+                        $previous = ([IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop).lastSeen
+                        if ($previous -is [long] -and $previous -ge ($lastSeen - 3600000) -and $previous -le $lastSeen) { return }
+                    } catch { }
+                }
+            }
             Write-RavenSeenFile (Join-Path $dataDirectory 'activity') $id @{
                 projectRoot = $projectRoot
                 lastSeen = $lastSeen
@@ -290,6 +315,10 @@ function Get-RavenFolderStatus ([string] $Directory, [switch] $Cached) {
 # The desktop commands dot-source these functions.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if ($args.Count -eq 1 -and $args[0] -ceq '--prompt') {
+    Write-RavenSeen $PSScriptRoot -Prompt *> $null
+    exit 0
+}
 Write-RavenSeen $PSScriptRoot *> $null
 if ($args.Count -eq 1 -and $args[0] -ceq '--session-start') { exit 0 }
 

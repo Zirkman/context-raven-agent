@@ -39,8 +39,10 @@ curl -fsSL https://api.contextraven.com/api/public/dashboard-style
 theme handling) inside its skeleton for a local file: copy the skeleton as it is and add your
 content. The kit lets the page scroll itself and follows the system light or dark setting.
 For the icon set, a full worked example and good/bad pairs, also fetch
-`https://api.contextraven.com/api/public/dashboard-style/examples`. If a fetch fails, use the rules
-below instead.
+`https://api.contextraven.com/api/public/dashboard-style/examples`. In Codex, these commands need
+network access. If the sandbox blocks a command (HTTP 000 or a DNS resolution failure), ask the user
+to approve running the same command outside the sandbox, then run it. If a fetch still fails, use the
+rules below instead.
 
 The rules below are the short version, and they apply to every HTML page:
 

@@ -15,7 +15,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then\n    scripts=\"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts\"\n    case \"${OS-}\" in\n        Windows_NT) powershell.exe -NoProfile -File \"$scripts/status.ps1\" --session-start >/dev/null 2>&1 ;;\n        *) sh \"$scripts/status.sh\" --session-start >/dev/null 2>&1 ;;\n    esac\nfi\nexit 0\n: '\n'@ > $null\nif ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) {\n    try { & \"$env:CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --session-start *> $null } catch { }\n}",
+            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then\n    scripts=\"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts\"\n    case \"${OS-}\" in\n        Windows_NT) powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$scripts/status.ps1\" --session-start >/dev/null 2>&1 ;;\n        *) sh \"$scripts/status.sh\" --session-start >/dev/null 2>&1 ;;\n    esac\nfi\nexit 0\n: '\n'@ > $null\nif ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) {\n    try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force } catch { }\n    try { & \"$env:CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --session-start *> $null } catch { }\n}",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo @'\n' > /dev/null\n# PowerShell discards this literal here-string. sh runs the guarded hook.\nif [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -z \"$PLUGIN_ROOT\" ]; then\n    scripts=\"$CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts\"\n    case \"${OS-}\" in\n        Windows_NT) powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"$scripts/status.ps1\" --prompt >/dev/null 2>&1 ;;\n        *) sh \"$scripts/status.sh\" --prompt >/dev/null 2>&1 ;;\n    esac\nfi\nexit 0\n: '\n'@ > $null\nif ($env:CLAUDE_PLUGIN_ROOT -and !$env:PLUGIN_ROOT) {\n    try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force } catch { }\n    try { & \"$env:CLAUDE_PLUGIN_ROOT/skills/context-raven/scripts/status.ps1\" --prompt *> $null } catch { }\n}",
             "async": true
           }
         ]

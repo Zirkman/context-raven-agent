@@ -36,7 +36,7 @@ export WATCH_FIXTURE="$fixtures/check_watch_request.py"
 export RAVEN_TEST_KERNEL=Darwin
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
-unset CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK CONTEXT_RAVEN_SEEN_CLIENT
+unset CODEX_HOME CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_ROOT CLAUDECODE PLUGIN_ROOT CODEX_THREAD_ID CONTEXT_RAVEN_AUTO_WATCH_HOOK CONTEXT_RAVEN_SEEN_CLIENT
 mkdir -p "$HOME/Applications/Context Raven.app" "$work/bin"
 for command in open xdg-open; do
     cat > "$work/bin/$command" <<'STUB'
@@ -317,6 +317,14 @@ assert stat.S_IMODE(path.stat().st_mode) == 0o600, "FAIL seen-activity-mode"
 PY
 }
 
+for host in claude codex; do
+    cache="$HOME/.$host/plugins/cache"
+    mkdir -p "$cache"
+    cp -R "$repo/plugins/context-raven" "$cache/"
+done
+codex_scripts="$HOME/.codex/plugins/cache/context-raven/skills/context-raven/scripts"
+claude_scripts="$HOME/.claude/plugins/cache/context-raven/skills/context-raven/scripts"
+
 (
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
     plugin="$repo/plugins/context-raven"
@@ -363,13 +371,18 @@ STUB
     ln -s "$plugin" "$bash_plugin"
     OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/seen-powershell-args" \
         sh -c "$seen_hook_command"
-    equal seen-hook-git-bash "-NoProfile|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
+    equal seen-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--session-start" \
         "$(cat "$work/seen-powershell-args")"
+    prompt_hook_command=$(python3 -c 'import json,sys; hook = json.load(open(sys.argv[1]))["hooks"].get("UserPromptSubmit"); assert hook, "FAIL prompt-claude-hook"; print(hook[0]["hooks"][0]["command"])' "$plugin/hooks/hooks.json")
+    OS=Windows_NT CLAUDE_PLUGIN_ROOT="$bash_plugin" RAVEN_TEST_POWERSHELL_ARGS="$work/prompt-powershell-args" \
+        sh -c "$prompt_hook_command"
+    equal prompt-hook-git-bash "-NoProfile|-ExecutionPolicy|Bypass|-File|$bash_plugin/skills/context-raven/scripts/status.ps1|--prompt" \
+        "$(cat "$work/prompt-powershell-args")"
 
     before=$(milliseconds)
     cp "$project_activity" "$work/seen-activity-original"
     (
-        CODEX_THREAD_ID=test CLAUDECODE=1 PLUGIN_ROOT="$plugin" "$scripts/status.sh" --help >/dev/null
+        CODEX_THREAD_ID=test CLAUDECODE=1 PLUGIN_ROOT="$plugin" "$codex_scripts/status.sh" --help >/dev/null
         cmp -s "$work/seen-activity-original" - <&3 || fail 'seen-activity-atomic'
     ) 3< "$project_activity"
     codex_stamp="$agents/codex.json"
@@ -381,7 +394,7 @@ STUB
         (
             cd "$location"
             rm "$codex_stamp"
-            CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null
+            CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null
         )
         check_seen seen-main-worktree "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" "$project" "$before"
         check_activity seen-activity-main-worktree "$project_activity" "$codex_stamp"
@@ -389,7 +402,7 @@ STUB
     second="$work/second-project"
     git init -q "$second"
     cp "$project_activity" "$work/seen-activity-original"
-    (cd "$second" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    (cd "$second" && CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null)
     set -- "$activity/"*.json
     equal seen-activity-two-roots 2 "$#"
     cmp -s "$work/seen-activity-original" "$project_activity" || fail 'seen-activity-first-root-overwritten'
@@ -399,7 +412,7 @@ STUB
     expected_activity_names=$(ls -A "$activity" | paste -sd ',' -)
 
     # Keep an open handle to the old stamp while the script publishes the new one.
-    python3 - "$codex_stamp" "$scripts/status.sh" "$work/no-git" <<'PY'
+    python3 - "$codex_stamp" "$codex_scripts/status.sh" "$work/no-git" <<'PY'
 from pathlib import Path
 import os
 import subprocess
@@ -417,16 +430,73 @@ assert sorted(p.name for p in path.parent.iterdir()) == ["claude-code.json", "co
 PY
     check_seen seen-codex-outside-git "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
     equal seen-activity-outside-git "$expected_activity_names" "$(ls -A "$activity" | paste -sd ',' -)"
-    (cd "$work/seen-bare-linked" && CODEX_THREAD_ID=fixture "$scripts/status.sh" --help >/dev/null)
+    (cd "$work/seen-bare-linked" && CODEX_THREAD_ID=fixture "$codex_scripts/status.sh" --help >/dev/null)
     check_seen seen-bare-linked "$codex_stamp" codex "$plugin/.codex-plugin/plugin.json" '' "$before"
     cp "$codex_stamp" "$work/seen-codex-original"
     code=0
-    output=$(RAVEN_TEST_SEEN_MOVE_FAIL=1 CODEX_THREAD_ID=test "$scripts/status.sh" a b 2>&1) || code=$?
+    output=$(RAVEN_TEST_SEEN_MOVE_FAIL=1 CODEX_THREAD_ID=test "$codex_scripts/status.sh" a b 2>&1) || code=$?
     equal seen-failed-rename-exit 2 "$code"
     equal seen-failed-rename-output 'status=unknown root=
 Use an existing directory with a single-line path.' "$output"
     cmp -s "$work/seen-codex-original" "$codex_stamp" || fail 'seen-failed-rename altered the previous stamp'
     equal seen-failed-rename-cleanup 2 "$(find "$agents" -type f | wc -l | tr -d ' ')"
+
+    # Each run gets empty data so a prior stamp cannot satisfy the assertion.
+    for host in claude codex; do
+        if [ "$host" = claude ]; then
+            marker=CLAUDECODE=1
+            installed=$claude_scripts
+            other=$codex_scripts
+        else
+            marker=CODEX_THREAD_ID=fixture
+            installed=$codex_scripts
+            other=$claude_scripts
+        fi
+        for location in repo other manual; do
+            data="$work/seen-$host-$location"
+            label="seen-$host-$location"
+            case "$location" in
+                repo) env "$marker" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$scripts/status.sh" --help >/dev/null ;;
+                other) env "$marker" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$other/status.sh" --help >/dev/null ;;
+                manual) CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$installed/status.sh" --help >/dev/null ;;
+            esac
+            equal "$label" unknown.json "$(ls -A "$data/agents")"
+            check_seen "$label" "$data/agents/unknown.json" unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+            check_activity "$label-activity" "$data/activity/"*.json "$data/agents/unknown.json"
+        done
+    done
+    data="$work/seen-installed-claude"
+    CLAUDECODE=1 CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$claude_scripts/status.sh" --help >/dev/null
+    check_seen seen-installed-claude "$data/agents/claude-code.json" claude-code "$plugin/.claude-plugin/plugin.json" "$project" "$before"
+
+    # The host's folder may be a link or lie elsewhere. A marketplace clone beside the cache is not installed.
+    linked="$work/linked host home"
+    mkdir -p "$linked" "$work/dotfiles"
+    for host in codex claude; do
+        if [ "$host" = claude ]; then marker=CLAUDECODE=1; home=CLAUDE_CONFIG_DIR; client=claude-code; else
+            marker=CODEX_THREAD_ID=fixture; home=CODEX_HOME; client=codex; fi
+        moved="$work/dotfiles/$host"
+        mkdir -p "$moved/plugins/cache" "$moved/plugins/marketplaces"
+        cp -R "$plugin" "$moved/plugins/cache/"
+        cp -R "$plugin" "$moved/plugins/marketplaces/"
+        ln -s "$moved" "$linked/.$host"
+        data="$work/seen-$host-linked-home"
+        env "$marker" HOME="$linked" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$linked/.$host/plugins/cache/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-linked-home" "$client.json" "$(ls -A "$data/agents")"
+        data="$work/seen-$host-custom-home"
+        env "$marker" "$home=$moved" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$moved/plugins/cache/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-custom-home" "$client.json" "$(ls -A "$data/agents")"
+        data="$work/seen-$host-marketplace"
+        env "$marker" "$home=$moved" CONTEXT_RAVEN_MIRROR="$data/mirror.json" \
+            "$moved/plugins/marketplaces/context-raven/skills/context-raven/scripts/status.sh" --help >/dev/null
+        equal "seen-$host-marketplace" unknown.json "$(ls -A "$data/agents")"
+    done
+    # A Git variable that the session inherited must not name another project.
+    data="$work/seen-inherited-git"
+    GIT_DIR="$second/.git" CONTEXT_RAVEN_MIRROR="$data/mirror.json" "$scripts/status.sh" --help >/dev/null
+    check_seen seen-inherited-git "$data/agents/unknown.json" unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
 
     # Antigravity's converted package has its own manifest alongside the skill.
     agy="$work/.gemini/config/plugins/context-raven"
@@ -470,6 +540,135 @@ Use an existing directory with a single-line path.' "$output"
     check_seen seen-default-mirror "$HOME/Library/Application Support/com.contextraven.desktop/agents/unknown.json" \
         unknown "$plugin/.claude-plugin/plugin.json" "$project" "$before"
     printf '%s\n' 'PASS seen stamps through the Claude hook, activity-writing scripts and the main Git worktree'
+
+    python3 - "$plugin" "$work" "$project" "${project_activity##*/}" <<'PY'
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+plugin, work, project, name = map(Path, sys.argv[1:])
+data = work / "prompt-data"
+activity = data / "activity"
+record = activity / name
+expected = work / "prompt-expected.json"
+claude = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
+codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text()).get("hooks", {}).get("hooks")
+assert codex, "FAIL codex-manifest-hooks"
+agy = json.loads((plugin / "hooks.json").read_text()).get("context-raven")
+assert agy, "FAIL antigravity-hooks-layout"
+assert claude.get("UserPromptSubmit"), "FAIL prompt-claude-hook"
+commands = {client: config["UserPromptSubmit"][0]["hooks"][0]["command"]
+            for client, config in (("claude-code", claude), ("codex", codex))}
+assert agy.get("PreInvocation"), "FAIL prompt-antigravity-hook"
+commands["antigravity"] = agy["PreInvocation"][0]["command"]
+
+def run(client, cwd=work / "seen-linked", payload=None, guard=False):
+    env = dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"),
+               CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin) if guard or client != "claude-code" else "",
+               CONTEXT_RAVEN_SEEN_CLIENT="", CODEX_THREAD_ID="")
+    if payload is None and client == "antigravity":
+        payload = json.dumps(dict(cwd=str(cwd), lastUserInput="hello", hookEventName="PreInvocation",
+                                  invocationNum=1, initialNumSteps=2))
+    if payload is None:
+        payload = json.dumps(dict(cwd=str(cwd), prompt="hello", hook_event_name="UserPromptSubmit"))
+    if client == "antigravity":
+        cwd = plugin
+        env["GIT_DIR"] = str(plugin / "missing")
+    result = subprocess.run(["sh", "-c", commands[client]], cwd=cwd, env=env, input=payload.encode(),
+                            capture_output=True, timeout=2)
+    assert result.returncode == 0, f"FAIL prompt-{client}-exit"
+    assert result.stdout == (b"{}\n" if client == "antigravity" else b"") and not result.stderr, f"FAIL prompt-{client}-output"
+
+def snapshot(path=record):
+    return path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino
+
+for client in commands:
+    run(client)
+    assert not data.exists(), "FAIL prompt-missing-data"
+data.mkdir()
+run("claude-code", guard=True)
+run("codex", work / "no-git")
+for invalid in ("{", "{}", '{"cwd":"."}', '{"cwd":"/missing","cwd":"/"}'):
+    run("antigravity", payload=invalid)
+assert not list(data.iterdir()), "FAIL prompt-invalid-project"
+run("codex")
+assert record.is_file(), "FAIL prompt-first-write"
+# zsh parses the whole polyglot before running it, including the PowerShell branch.
+for shell in ("bash", "zsh"):
+    if shutil.which(shell):
+        stale = json.loads(record.read_bytes())
+        stale["lastSeen"] = int(time.time() * 1000) - 3700000
+        record.write_text(json.dumps(stale))
+        start = int(time.time()) * 1000
+        env = dict(os.environ, PLUGIN_ROOT=str(plugin), CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"))
+        result = subprocess.run([shell, "-c", commands["codex"]], cwd=work / "seen-linked",
+                                env=env, capture_output=True, timeout=2)
+        assert result.returncode == 0 and not result.stdout and not result.stderr, f"FAIL prompt-codex-{shell}"
+        assert start <= json.loads(record.read_bytes())["lastSeen"] <= time.time() * 1000, f"FAIL prompt-codex-{shell}-refresh"
+
+for client in commands:
+    stale = json.loads(record.read_bytes())
+    stale["lastSeen"] = int(time.time() * 1000) - 3590000
+    record.write_text(json.dumps(stale))
+    before = snapshot()
+    run(client)
+    assert snapshot() == before, "FAIL prompt-hour"
+    if client == "antigravity":
+        second = work / "second-project"
+        run("codex", second)
+        other, = set(activity.iterdir()) - {record}
+        for path in (record, other):
+            old = json.loads(path.read_bytes())
+            old["lastSeen"] = int(time.time() * 1000) - 3700000
+            path.write_text(json.dumps(old))
+        untouched = snapshot(other)
+        start = int(time.time()) * 1000
+        run(client, payload=json.dumps(dict(hookEventName="PreInvocation", cwd=str(work / "seen-linked"),
+                                            workspacePaths=[str(second)], lastUserInput="test")))
+        current = json.loads(record.read_bytes())
+        assert start <= current["lastSeen"] <= time.time() * 1000, "FAIL prompt-antigravity-cwd"
+        assert current == dict(projectRoot=str(project), lastSeen=current["lastSeen"], client=client), "FAIL prompt-antigravity-project"
+        assert snapshot(other) == untouched, "FAIL prompt-antigravity-workspace"
+        other.unlink()
+    stale["lastSeen"] = int(time.time() * 1000) + 3600000
+    record.write_text(json.dumps(stale))
+    start = int(time.time()) * 1000
+    run(client)
+    assert start <= json.loads(record.read_bytes())["lastSeen"] <= time.time() * 1000, "FAIL prompt-future"
+    stale["lastSeen"] = int(time.time() * 1000) - 3700000
+    record.write_text(json.dumps(stale))
+    start = int(time.time()) * 1000
+    payload = json.dumps(dict(hookEventName="PreInvocation", workspacePaths=[str(work / "seen-linked")],
+                              lastUserInput="test")) if client == "antigravity" else None
+    run(client, payload=payload)
+    assert record.is_file(), f"FAIL prompt-{client}-missing"
+    value = json.loads(record.read_bytes())
+    assert start <= value["lastSeen"] <= time.time() * 1000, f"FAIL prompt-{client}-refresh"
+    assert value == dict(projectRoot=str(project), lastSeen=value["lastSeen"], client=client), f"FAIL prompt-{client}-record"
+    assert list(data.iterdir()) == [activity] and list(activity.iterdir()) == [record], "FAIL prompt-extra-files"
+    # Backdate only mtime. A recent lastSeen must still prevent a replacement.
+    os.utime(record, (1, 1))
+    before = snapshot()
+    run(client)
+    assert snapshot() == before, "FAIL prompt-throttle"
+expected.write_text(json.dumps(dict(projectRoot=str(project), lastSeen=value["lastSeen"], client="antigravity")))
+activity.chmod(0o500)
+# A privileged runner can bypass mode bits. Force the same failure at rename there.
+if os.access(activity, os.W_OK):
+    os.environ["RAVEN_TEST_SEEN_MOVE_FAIL"] = "1"
+try:
+    for client in commands:
+        run(client, work / "second-project")
+    assert list(activity.iterdir()) == [record], "FAIL prompt-read-only"
+    # The outer polyglot also masks failures. Check the script's own exit independently.
+    result = subprocess.run(["sh", plugin / "skills/context-raven/scripts/status.sh", "--prompt"],
+                            cwd=work / "second-project", env=dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json")),
+                            capture_output=True, timeout=2)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, "FAIL prompt-write-error"
+finally:
+    activity.chmod(0o700)
+PY
+    check_activity prompt-activity "$work/prompt-data/activity/${project_activity##*/}" "$work/prompt-expected.json"
+    echo 'PASS prompt hooks refresh project activity hourly, stay silent and tolerate unavailable storage'
 )
 
 for script in "$scripts"/*.sh; do
@@ -951,7 +1150,7 @@ printf '%s\n' 'PASS auto-watch conditions, client guard and once-per-root ledger
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     mkdir "$work/codex-flagless-project"
     git init -q "$work/codex-flagless-project"
-    (cd "$work/codex-flagless-project" && CODEX_THREAD_ID=test sh "$scripts/auto-watch.sh" >/dev/null)
+    (cd "$work/codex-flagless-project" && CODEX_THREAD_ID=test sh "$codex_scripts/auto-watch.sh" >/dev/null)
     equal seen-auto-watch-flagless-writes 1 "$(grep -Fxc "$codex_data/agents/codex.json" "$RAVEN_TEST_SEEN_MOVE_LOG")"
     rm "$RAVEN_TEST_SEEN_MOVE_LOG"
     touch "$XDG_CONFIG_HOME/context-raven-agent/no-auto-watch"
@@ -1026,6 +1225,16 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     equal antigravity-hook-activity-count 1 "$#"
     check_activity antigravity-hook-activity "$1" "$agy_data/agents/antigravity.json"
 
+    # `|| rem` hides the rest of the command from cmd.exe. Here it must never run: a program of that name
+    # (the Remind package has one) could print into the answer, eat the session's JSON or use up the time limit.
+    mkdir "$work/agy-rem"
+    printf '%s\n' '#!/bin/sh' 'cat' 'echo reminder' 'echo reminder >&2' > "$work/agy-rem/rem"
+    chmod +x "$work/agy-rem/rem"
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    equal antigravity-hook-rem-output '{}' "$(printf '%s' "$payload" | PATH="$work/agy-rem:$PATH" sh -c "$agy_command" 2>&1)"
+    check_seen antigravity-hook-rem-stamp "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
+
     # Without cwd, the first workspace is the project.
     rm -rf "$agy_data/agents" "$agy_data/activity"
     before=$(milliseconds)
@@ -1066,6 +1275,13 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     payload=$(agy_payload "$(python3 -c 'import json,sys; print(json.dumps(dict(cwd=sys.argv[1])))' "$agy_project")")
     printf '%s' "$payload" | git_env >/dev/null
     check_seen antigravity-hook-git-env-project "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
+    # The handoff asks Git too: a project not asked for yet is sent although the variables name another one.
+    mkdir "$work/agy-git-env"
+    git init -q "$work/agy-git-env"
+    rm -f "$OPENER_LOG"
+    printf '{"cwd":"%s"}' "$work/agy-git-env" | git_env >/dev/null
+    [ -s "$OPENER_LOG" ] || fail 'antigravity-hook-git-env-handoff'
+    check_request antigravity-hook-git-env-request "$work/agy-git-env"
 
     # The JSON may arrive late or never. The record must not wait for it, and the hook must end when the pipe closes.
     rm -rf "$agy_data/agents" "$agy_data/activity"
@@ -1148,7 +1364,7 @@ request_count() { awk -v request="$1" 'index($0, "\"" request "\"") { n++ } END 
 
 claude_manifest="$repo/plugins/context-raven/.claude-plugin/plugin.json"
 claude_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$claude_manifest")
-claude_plugin="$claude_version · claude-code"
+manual_plugin="$claude_version · unknown"
 code=0
 summary=$(CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$scripts/feedback.sh" \
     --endpoint "$server_url/no-consent/200" --message "$message" --email "$email" --image "$image") || code=$?
@@ -1158,7 +1374,7 @@ contains feedback-preview-message "$message" "$summary"
 contains feedback-preview-email "Email: $email" "$summary"
 contains feedback-preview-version 'Version: 12.34.56' "$summary"
 contains feedback-preview-platform 'Platform: Darwin 2834-fixture' "$summary"
-printf '%s\n' "$summary" | grep -Fx "Plugin: $claude_plugin" >/dev/null || fail 'feedback-preview-plugin'
+printf '%s\n' "$summary" | grep -Fx "Plugin: $manual_plugin" >/dev/null || fail 'feedback-preview-plugin'
 contains feedback-preview-image "$image (image/png)" "$summary"
 code=0
 "$scripts/feedback.sh" --yes --endpoint "$server_url/invalid-input/200" --message "$message" --email "$email" \
@@ -1198,7 +1414,7 @@ contains feedback-success 'HTTP 200' "$response"
 contains feedback-success-message 'Feedback sent.' "$response"
 equal feedback-success-count 1 "$(request_count /submit/200)"
 python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
-    /submit/200 "$claude_plugin"
+    /submit/200 "$manual_plugin"
 
 feedback_plugin="$work/feedback-plugin"
 feedback_scripts="$feedback_plugin/skills/context-raven/scripts"
@@ -1220,7 +1436,7 @@ CONTEXT_RAVEN_SEEN_CLIENT= CLAUDECODE=1 "$no_manifest_scripts/feedback.sh" --yes
     --endpoint "$server_url/submit-no-manifest/200" --message "$message" --email "$email" --image "$image" >/dev/null ||
     fail 'feedback-no-manifest-send'
 python3 "$fixtures/check_feedback.py" "$work/requests" 'Darwin 2834-fixture' "$image" "$message" '12.34.56' \
-    /submit-no-manifest/200 'unknown · claude-code'
+    /submit-no-manifest/200 'unknown · unknown'
 
 for http in 429 503 400 200-invalid; do
     code=0
