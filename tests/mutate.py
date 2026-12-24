@@ -218,8 +218,11 @@ MUTATIONS = {
         "status.sh", '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = antigravity ]', '[ "${CONTEXT_RAVEN_SEEN_CLIENT:-}" = never ]',
         "prompt-antigravity-project",
     ),
-    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", ">/dev/null 2>&1; echo", "; echo", "antigravity-hook-stdout"),
-    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "; echo '{}'", "", "antigravity-hook-stdout"),
+    "antigravity-hook-prints": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input >/dev/null 2>&1", "auto-watch.sh --hook-input", "antigravity-hook-stdout"),
+    "antigravity-hook-no-json": ("plugins/context-raven/hooks.json", "echo {} || rem - ; ", "", "antigravity-hook-stdout"),
+    "antigravity-hook-runs-rem": (
+        "plugins/context-raven/hooks.json", "echo {} || rem - ;", "echo {} && rem - 2>/dev/null;", "antigravity-hook-rem-output",
+    ),
     "antigravity-hook-no-input-flag": ("plugins/context-raven/hooks.json", "auto-watch.sh --hook-input", "auto-watch.sh", "antigravity-hook-request"),
     "antigravity-hook-stays-in-plugin": (
         "auto-watch.sh", '&& cd -P -- "$project" || exit 0', '&& : || exit 0', "antigravity-hook-request",
@@ -929,6 +932,9 @@ WINDOWS_MUTATIONS = {
     ),
     "windows-policy-claude-sh-session": (
         "plugins/context-raven/hooks/hooks.json", '-ExecutionPolicy Bypass -File', '-File', "windows-policy-claude-sh-session-exists",
+    ),
+    "windows-antigravity-hook-sh-only": (
+        "plugins/context-raven/hooks.json", "echo {} || rem - ; ", "", "windows-antigravity-hook-stderr-SessionStart",
     ),
     "windows-prompt-nested": (
         "plugins/context-raven/.codex-plugin/plugin.json",

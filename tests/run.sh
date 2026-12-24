@@ -576,7 +576,7 @@ def run(client, cwd=work / "seen-linked", payload=None, guard=False):
     result = subprocess.run(["sh", "-c", commands[client]], cwd=cwd, env=env, input=payload.encode(),
                             capture_output=True, timeout=2)
     assert result.returncode == 0, f"FAIL prompt-{client}-exit"
-    assert result.stdout == (b"{}" if client == "antigravity" else b"") and not result.stderr, f"FAIL prompt-{client}-output"
+    assert result.stdout == (b"{}\n" if client == "antigravity" else b"") and not result.stderr, f"FAIL prompt-{client}-output"
 
 def snapshot(path=record):
     return path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino
@@ -1224,6 +1224,16 @@ printf '%s\n' 'PASS Codex plugin hooks refresh the agent and project activity on
     set -- "$agy_data/activity/"*.json
     equal antigravity-hook-activity-count 1 "$#"
     check_activity antigravity-hook-activity "$1" "$agy_data/agents/antigravity.json"
+
+    # `|| rem` hides the rest of the command from cmd.exe. Here it must never run: a program of that name
+    # (the Remind package has one) could print into the answer, eat the session's JSON or use up the time limit.
+    mkdir "$work/agy-rem"
+    printf '%s\n' '#!/bin/sh' 'cat' 'echo reminder' 'echo reminder >&2' > "$work/agy-rem/rem"
+    chmod +x "$work/agy-rem/rem"
+    rm -rf "$agy_data/agents" "$agy_data/activity"
+    before=$(milliseconds)
+    equal antigravity-hook-rem-output '{}' "$(printf '%s' "$payload" | PATH="$work/agy-rem:$PATH" sh -c "$agy_command" 2>&1)"
+    check_seen antigravity-hook-rem-stamp "$agy_data/agents/antigravity.json" antigravity "$agy_manifest" "$agy_project" "$before"
 
     # Without cwd, the first workspace is the project.
     rm -rf "$agy_data/agents" "$agy_data/activity"

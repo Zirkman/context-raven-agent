@@ -176,8 +176,8 @@ then records it again with the project and runs auto-watch. Both Antigravity hoo
 64 KiB from stdin and print only `{}`. If a user message pushes the hook JSON over 64 KiB,
 Antigravity skips the refresh for that turn and refreshes the record on the next turn that fits if an update is due.
 If stdin stays open, `SessionStart` times out after 10 seconds with the first record already written.
-`PreInvocation` has a 2-second timeout. Both hooks use `sh` on macOS and are not
-written for Windows, where Antigravity runs hooks with `cmd.exe`. I found no approval step for
+`PreInvocation` has a 2-second timeout. Both hooks use `sh` on macOS. On Windows, where Antigravity
+runs hooks with `cmd.exe`, they only print `{}` and record nothing. I found no approval step for
 plugin hooks in Antigravity 1.5.25, but did not run a signed-in session to confirm it. `agy plugin validate`
 warns that `hooks/hooks.json` is never loaded: that file is the Claude Code hook, and Antigravity reads only the root file.
 

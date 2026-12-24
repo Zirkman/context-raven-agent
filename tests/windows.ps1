@@ -536,6 +536,23 @@ function Test-Seen ($Work) {
         [IO.File]::WriteAllText($agyManifest, '{"name":"context-raven","version":"18.29.37"}')
         & "$agySkill/scripts/status.ps1" --help | Out-Null
         Assert-Seen windows-seen-antigravity (Join-Path $agents 'antigravity.json') antigravity $agyManifest $project $started
+        # Antigravity runs its hooks with cmd.exe, which has no sh here. They must answer {} and stay silent.
+        $agyHooks = ([IO.File]::ReadAllText((Join-Path $plugin 'hooks.json')) | ConvertFrom-Json).'context-raven'
+        foreach ($event in 'SessionStart', 'PreInvocation') {
+            $start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, ('/d /s /c "{0}"' -f $agyHooks.$event[0].command))
+            $start.WorkingDirectory = $plugin
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
+            $process = [Diagnostics.Process]::Start($start)
+            $process.StandardInput.Close()
+            $answer = $process.StandardOutput.ReadToEnd()
+            $problem = $process.StandardError.ReadToEnd()
+            $process.WaitForExit()
+            Assert-Equal "windows-antigravity-hook-stderr-$event" '' $problem
+            Assert-Equal "windows-antigravity-hook-exit-$event" 0 $process.ExitCode
+            Assert-Equal "windows-antigravity-hook-output-$event" '{}' $answer.Trim()
+        }
 
         $blocked = Join-Path $Work 'seen-blocked'
         [void] [IO.Directory]::CreateDirectory($blocked)
