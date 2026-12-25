@@ -289,22 +289,33 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
             $manifest = Join-Path $newer "$name/plugin.json"
             [IO.File]::WriteAllText($manifest, [IO.File]::ReadAllText($manifest).Replace("`"version`": `"$version`"", '"version": "0.10.0"'))
         }
-        # label, recorded version, age in ms, plugin that runs, version expected afterwards ($null: bytes unchanged)
+        # label, recorded version, age in ms (negative: in the future), plugin that runs, version expected afterwards ($null: bytes unchanged)
         foreach ($case in @(
                 @('lower', '0.0.1', 0, $Plugin, $version), @('numeric', '0.9.0', 0, $newer, '0.10.0'),
                 @('higher', '99.0.0', 3700000, $Plugin, $null), @('unfamiliar', '0.0.1-beta', 3700000, $Plugin, $null),
                 @('fresh', $version, 3590000, $Plugin, $null), @('hour', $version, 3700000, $Plugin, $version),
-                @('broken', $null, 0, $Plugin, $version))) {
+                @('future', $version, -3600000, $Plugin, $version), @('blank', '   ', 0, $Plugin, $version),
+                @('oversized', '99.0.0', 0, $Plugin, $version), @('broken', $null, 0, $Plugin, $version))) {
             $label, $recorded, $age, $root, $after = $case
             $json = if ($null -eq $recorded) { '{' } else {
-                @{ client = $client; pluginVersion = $recorded; projectRoot = $null
+                $projectRoot = if ($label -eq 'oversized') { 'x' * 20000 } else { $null }
+                @{ client = $client; pluginVersion = $recorded; projectRoot = $projectRoot
                     lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $age } | ConvertTo-Json -Compress
             }
             [IO.File]::WriteAllText($agent, $json)
+            $before = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             Invoke-PromptHook $text $Linked $client $mirror $root $timeout
+            if ($null -ne $after) {
+                $seen = ([IO.File]::ReadAllText($agent) | ConvertFrom-Json).lastSeen
+                Assert-Equal "windows-prompt-agent-$label-time" $true ($seen -ge $before -and $seen -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+            }
             if ($null -eq $after) { Assert-Equal "windows-prompt-agent-$label" $json ([IO.File]::ReadAllText($agent)) }
             else { Assert-Equal "windows-prompt-agent-$label" $after ([IO.File]::ReadAllText($agent) | ConvertFrom-Json).pluginVersion }
         }
+        [IO.File]::WriteAllText($record, (@{ client = $client; projectRoot = 'x' * 20000
+                    lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress))
+        Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
+        Assert-Equal windows-prompt-activity-oversized $true ([IO.FileInfo]::new($record).Length -le 16384)
         $original = Get-Acl -LiteralPath $activity
         $acl = Get-Acl -LiteralPath $activity
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().User

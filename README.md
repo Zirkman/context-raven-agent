@@ -145,13 +145,15 @@ updates one `activity/<id>.json` per root with `projectRoot`, `lastSeen` and
 `client`. Both files stay on the computer.
 Claude Code and Codex check project activity when you submit a prompt (`UserPromptSubmit`).
 Antigravity checks before each model call (`PreInvocation`), which can happen several times per turn.
-These hooks update the project activity record only if it is missing or its
-`lastSeen` is more than an hour old. They also write `agents/<client>.json`, so the app
-shows the new version after a plugin update without a new session. They do so if the record
-is missing or not valid, if its version is lower than the running plugin, or if it has the
-same version and its `lastSeen` is more than an hour old or in the future. A prompt never
-lowers the recorded version, because older sessions keep running the old plugin. Session
-start and the commands above always write it.
+These hooks update the project activity record only if it is missing or not valid, or its
+`lastSeen` is more than an hour old or in the future. They also write `agents/<client>.json`.
+They do so if the record is missing or not valid, if its version is lower than the running
+plugin, or if it has the same version and its `lastSeen` is more than an hour old or in the
+future. So the app shows a new version once an open session runs the new copy of the plugin
+(for example after `/reload-plugins`), without a new session. The decision of a prompt never
+lowers the recorded version, because older sessions keep running the old plugin. When two
+sessions write at the same moment, the lower version can remain until the next prompt of a
+session with the newer plugin. Session start and the commands above always write the record.
 
 The shell scripts round `lastSeen` down to whole seconds. When two writes race,
 the recorded time can go backwards by milliseconds. For commands outside hooks,

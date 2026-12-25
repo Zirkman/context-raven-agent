@@ -706,6 +706,14 @@ for client in commands:
     for age in (3700000, -3600000):
         put(path, client, version, age)
         written(path, client, "prompt-agent-hour")
+    put(path, client, "   ")
+    written(path, client, "prompt-agent-blank")
+    # Valid and higher, but over 16 KiB: the app refuses it, so a prompt replaces it.
+    put(path, client, "99.0.0", projectRoot="x" * 20000)
+    written(path, client, "prompt-agent-oversized")
+    other.write_text(json.dumps(dict(projectRoot="x" * 20000, lastSeen=int(time.time() * 1000), client=client)))
+    run(client)
+    assert other.stat().st_size <= 16384, "FAIL prompt-activity-oversized"
     put(path, client, "99.0.0", client="other")
     written(path, client, "prompt-agent-invalid")
     for broken in ("{", "{}", json.dumps(dict(client=client, pluginVersion="99.0.0", lastSeen="1", projectRoot=None)),

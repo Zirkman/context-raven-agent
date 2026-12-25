@@ -23,7 +23,7 @@ MUTATIONS = {
         "plugins/context-raven/hooks.json", '"PreInvocation": [', '"UserPromptSubmit": [', "prompt-antigravity-hook",
     ),
     "prompt-no-throttle": (
-        "status.sh", '&& raven_json activity "$seen" < "$record"', '&& false', "prompt-hour",
+        "status.sh", 'raven_keeps_record "$record" activity "$seen"', 'false', "prompt-hour",
     ),
     "prompt-ignore-cwd": (
         "status.sh", 'head -c 65536 | raven_json hook-input',
@@ -77,9 +77,20 @@ MUTATIONS = {
     ),
     # Commands outside a prompt must lower a higher version too.
     "prompt-agent-guards-session-start": (
-        "status.sh", 'if [ "${2-}" != --prompt ] || ! { [ -f "$record" ] &&\n        raven_json agent',
-        'if { [ "${2-}" != --prompt ] && ! grep -qs 99.0.0 "$record"; } || ! { [ -f "$record" ] &&\n        raven_json agent',
+        "status.sh", 'if [ "${2-}" != --prompt ] || ! raven_keeps_record "$record" agent',
+        'if { [ "${2-}" != --prompt ] && ! grep -qs 99.0.0 "$record"; } || ! raven_keeps_record "$record" agent',
         "prompt-agent-session-start",
+    ),
+    "prompt-agent-blank-kept": (
+        "status.sh", "recorded ~ /^[[:space:]]*$/", 'recorded == ""', "prompt-agent-blank",
+    ),
+    "prompt-agent-no-size-limit": (
+        "status.sh", 'raven_keeps_record "$record" agent "$client$raven_nl$version$raven_nl$seen"',
+        'raven_json agent "$client$raven_nl$version$raven_nl$seen" < "$record"', "prompt-agent-oversized",
+    ),
+    "prompt-activity-no-size-limit": (
+        "status.sh", 'raven_keeps_record "$record" activity "$seen"', 'raven_json activity "$seen" < "$record"',
+        "prompt-activity-oversized",
     ),
     "prompt-noisy": (
         "plugins/context-raven/hooks/hooks.json", r'--prompt >/dev/null 2>&1 ;;\n    esac',
@@ -997,6 +1008,16 @@ WINDOWS_MUTATIONS = {
     ),
     "windows-prompt-agent-no-guard": (
         "status.ps1", "return [double] $left[$i] -lt [double] $right[$i]", "return $true", "windows-prompt-agent-higher",
+    ),
+    "windows-prompt-agent-blank-kept": (
+        "status.ps1", "[string]::IsNullOrWhiteSpace($recorded)", "!$recorded", "windows-prompt-agent-blank",
+    ),
+    "windows-prompt-agent-no-size-limit": (
+        "status.ps1", "if ([IO.FileInfo]::new($File).Length -gt 16384) { return $true }", "",
+        "windows-prompt-agent-oversized",
+    ),
+    "windows-prompt-activity-no-size-limit": (
+        "status.ps1", " -and [IO.FileInfo]::new($file).Length -le 16384", "", "windows-prompt-activity-oversized",
     ),
     "windows-prompt-no-future-bound": (
         "status.ps1", " -and $previous -le $lastSeen", "", "windows-prompt-future",

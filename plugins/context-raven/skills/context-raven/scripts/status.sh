@@ -192,7 +192,7 @@ raven_json() {
         function keep_agent(input,    part, recorded, order) {
             split(input, part, "\n")
             recorded = agent["agent-pluginVersion"]
-            if (agent["agent-client"] != part[1] || recorded == "" || length(recorded) > 128 || last_seen + 0 <= 0) return 0
+            if (agent["agent-client"] != part[1] || recorded ~ /^[[:space:]]*$/ || length(recorded) > 128 || last_seen + 0 <= 0) return 0
             if (recorded != part[2]) {
                 if (recorded !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ || part[2] !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 1
                 order = compare_versions(recorded, part[2])
@@ -521,6 +521,12 @@ raven_plugin_version() (
     raven_json plugin-manifest < "$plugin/$manifest"
 )
 
+# True when the record $1 is at most 16 KiB, the limit of the app, and raven_json keeps it.
+# A larger file would also cost awk more time than a hook has.
+raven_keeps_record() {
+    [ -f "$1" ] && [ "$(head -c 16385 "$1" | wc -c)" -le 16384 ] && raven_json "$2" "$3" < "$1"
+}
+
 raven_write_seen() (
     # Inherited Git variables name another repository than the session's folder.
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
@@ -560,8 +566,7 @@ raven_write_seen() (
     result=0
     # A prompt keeps a current record. An older plugin in a running session must not lower it.
     record="$agents/$client.json"
-    if [ "${2-}" != --prompt ] || ! { [ -f "$record" ] &&
-        raven_json agent "$client$raven_nl$version$raven_nl$seen" < "$record"; }; then
+    if [ "${2-}" != --prompt ] || ! raven_keeps_record "$record" agent "$client$raven_nl$version$raven_nl$seen"; then
         raven_write_seen_file "$agents" "$client" \
             "{\"client\":\"$client\",\"pluginVersion\":\"$version\",\"lastSeen\":$seen,\"projectRoot\":$root_json}" || result=1
     fi
@@ -569,7 +574,7 @@ raven_write_seen() (
         checksum=$(printf '%s' "$root" | cksum) || exit 1
         id="${checksum%% *}-${checksum##* }"
         record="$data_dir/activity/$id.json"
-        if [ "${2-}" != --prompt ] || ! { [ -f "$record" ] && raven_json activity "$seen" < "$record"; }; then
+        if [ "${2-}" != --prompt ] || ! raven_keeps_record "$record" activity "$seen"; then
             raven_write_seen_file "$data_dir/activity" "$id" \
                 "{\"projectRoot\":$root_json,\"lastSeen\":$seen,\"client\":\"$client\"}" || result=1
         fi

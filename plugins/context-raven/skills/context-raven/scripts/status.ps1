@@ -236,11 +236,12 @@ function Get-RavenPluginVersion ([string] $ScriptDirectory, [string] $Client) {
 # True when a prompt must write the agent record. It never lowers the version (status.sh keep_agent).
 function Test-RavenAgentRecordDue ([string] $File, [string] $Client, [string] $Version, [long] $Now) {
     try {
+        if ([IO.FileInfo]::new($File).Length -gt 16384) { return $true }
         $record = [IO.File]::ReadAllText($File) | ConvertFrom-Json -ErrorAction Stop
         $recorded = $record.pluginVersion
         $seen = $record.lastSeen
         if ($record.client -isnot [string] -or $record.client -cne $Client) { return $true }
-        if ($recorded -isnot [string] -or !$recorded -or $recorded.Length -gt 128) { return $true }
+        if ($recorded -isnot [string] -or [string]::IsNullOrWhiteSpace($recorded) -or $recorded.Length -gt 128) { return $true }
         if (($seen -isnot [int] -and $seen -isnot [long]) -or $seen -le 0) { return $true }
         if ($null -ne $record.projectRoot -and $record.projectRoot -isnot [string]) { return $true }
         if ($recorded -cne $Version) {
@@ -287,7 +288,7 @@ function Write-RavenSeen ([string] $ScriptDirectory, [switch] $Prompt) {
             } finally { $hash.Dispose() }
             if ($Prompt) {
                 $file = Join-Path $dataDirectory "activity/$id.json"
-                if ([IO.File]::Exists($file)) {
+                if ([IO.File]::Exists($file) -and [IO.FileInfo]::new($file).Length -le 16384) {
                     try {
                         $previous = ([IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop).lastSeen
                         if ($previous -is [long] -and $previous -ge ($lastSeen - 3600000) -and $previous -le $lastSeen) { return }
