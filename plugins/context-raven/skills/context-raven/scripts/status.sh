@@ -174,6 +174,32 @@ raven_json() {
                 matched = root
             }
         }
+        # A record is kept for an hour. A time in the future does not count.
+        function fresh(now) {
+            return !(last_seen == "" || last_seen + 0 < now - 3600000 || last_seen + 0 > now + 999)
+        }
+        # 1 when version a is higher than b, -1 when it is lower, 0 when both are equal numbers.
+        function compare_versions(a, b,    left, right, i) {
+            split(a, left, ".")
+            split(b, right, ".")
+            for (i = 1; i <= 3; i++) {
+                if (left[i] + 0 > right[i] + 0) return 1
+                if (left[i] + 0 < right[i] + 0) return -1
+            }
+            return 0
+        }
+        # True when a prompt must leave the agent record as it is. It never lowers the version.
+        function keep_agent(input,    part, recorded, order) {
+            split(input, part, "\n")
+            recorded = agent["agent-pluginVersion"]
+            if (agent["agent-client"] != part[1] || recorded ~ /^[[:space:]]*$/ || length(recorded) > 128 || last_seen + 0 <= 0) return 0
+            if (recorded != part[2]) {
+                if (recorded !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ || part[2] !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 1
+                order = compare_versions(recorded, part[2])
+                if (order != 0) return order > 0
+            }
+            return fresh(part[3] + 0)
+        }
         function object_value(scope, depth,    key, child, root, inactive) {
             if (take("}")) return scope != "folder"
             do {
@@ -201,6 +227,10 @@ raven_json() {
                 if (scope == "artifact" && key ~ /^(url|sha256|size|version)$/) child = "artifact-" key
                 if (scope == "plugin-manifest" && key == "version") child = "artifact-version"
                 if (scope == "activity" && key == "lastSeen") child = "last-seen"
+                if (scope == "agent" && !string_has_nul && key ~ /^(client|pluginVersion|lastSeen|projectRoot)$/) {
+                    if (seen[key]++) return 0
+                    child = key == "lastSeen" ? "last-seen" : "agent-" key
+                }
                 if (scope == "hook-input" && !string_has_nul && (key == "cwd" || key == "workspacePaths")) {
                     if (hook_seen[key]++) return 0
                     child = key == "cwd" ? "hook-cwd" : "hook-workspaces"
@@ -248,7 +278,17 @@ raven_json() {
                 return take("{") && object_value(scope, depth)
             if (scope == "open-kinds" || scope == "kinds" || scope == "open-preferences" || scope == "hook-input")
                 return take("{") && object_value(scope, depth)
-            if (scope == "activity") return take("{") && object_value(scope, depth)
+            if (scope == "activity" || scope == "agent") return take("{") && object_value(scope, depth)
+            if (scope == "agent-client" || scope == "agent-pluginVersion") {
+                if (c != "\"") return 0
+                agent[scope] = string_value()
+                return !invalid && !string_has_nul
+            }
+            if (scope == "agent-projectRoot") {
+                if (c != "\"") return take("null")
+                string_value()
+                return !invalid
+            }
             if (scope == "last-seen") {
                 if (last_seen != "" || !match(substr(json, pos), /^[0-9]+/)) return 0
                 last_seen = substr(json, pos, RLENGTH)
@@ -397,8 +437,9 @@ raven_json() {
                 print_open_preferences()
             } else if (mode == "activity") {
                 # Shell time is rounded down to seconds. Accept milliseconds in this second.
-                now = ENVIRON["RAVEN_JSON_DIR"] + 0
-                if (last_seen == "" || last_seen + 0 < now - 3600000 || last_seen + 0 > now + 999) exit 1
+                if (!fresh(ENVIRON["RAVEN_JSON_DIR"] + 0)) exit 1
+            } else if (mode == "agent") {
+                if (!keep_agent(ENVIRON["RAVEN_JSON_DIR"])) exit 1
             } else if (mode == "hook-input") {
                 if (hook_cwd == "") hook_cwd = hook_workspace
                 if (hook_cwd == "") exit 1
@@ -480,6 +521,12 @@ raven_plugin_version() (
     raven_json plugin-manifest < "$plugin/$manifest"
 )
 
+# True when the record $1 is at most 16 KiB, the limit of the app, and raven_json keeps it.
+# A larger file would also cost awk more time than a hook has.
+raven_keeps_record() {
+    [ -f "$1" ] && [ "$(head -c 16385 "$1" | wc -c)" -le 16384 ] && raven_json "$2" "$3" < "$1"
+}
+
 raven_write_seen() (
     # Inherited Git variables name another repository than the session's folder.
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
@@ -517,7 +564,9 @@ raven_write_seen() (
         }
     ') || exit 1
     result=0
-    if [ "${2-}" != --prompt ]; then
+    # A prompt keeps a current record. An older plugin in a running session must not lower it.
+    record="$agents/$client.json"
+    if [ "${2-}" != --prompt ] || ! raven_keeps_record "$record" agent "$client$raven_nl$version$raven_nl$seen"; then
         raven_write_seen_file "$agents" "$client" \
             "{\"client\":\"$client\",\"pluginVersion\":\"$version\",\"lastSeen\":$seen,\"projectRoot\":$root_json}" || result=1
     fi
@@ -525,11 +574,10 @@ raven_write_seen() (
         checksum=$(printf '%s' "$root" | cksum) || exit 1
         id="${checksum%% *}-${checksum##* }"
         record="$data_dir/activity/$id.json"
-        if [ "${2-}" = --prompt ] && [ -f "$record" ] && raven_json activity "$seen" < "$record"; then
-            exit 0
+        if [ "${2-}" != --prompt ] || ! raven_keeps_record "$record" activity "$seen"; then
+            raven_write_seen_file "$data_dir/activity" "$id" \
+                "{\"projectRoot\":$root_json,\"lastSeen\":$seen,\"client\":\"$client\"}" || result=1
         fi
-        raven_write_seen_file "$data_dir/activity" "$id" \
-            "{\"projectRoot\":$root_json,\"lastSeen\":$seen,\"client\":\"$client\"}" || result=1
     fi
     exit "$result"
 )
