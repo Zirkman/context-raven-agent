@@ -39,6 +39,48 @@ MUTATIONS = {
         "status.sh", '"$@" >/dev/null 2>&1\n            exit 0', '"$@" >/dev/null 2>&1\n            exit $?',
         "prompt-write-error",
     ),
+    "prompt-agent-never": (
+        "status.sh", 'raven_write_seen_file "$agents" "$client" \\',
+        '[ "${2-}" = --prompt ] || raven_write_seen_file "$agents" "$client" \\', "prompt-agent-outside-git",
+    ),
+    "prompt-agent-coupled": (
+        "status.sh", 'raven_write_seen_file "$agents" "$client" \\',
+        '[ "${2-}" = --prompt ] && [ -n "$(ls "$data_dir/activity" 2>/dev/null)" ] || raven_write_seen_file "$agents" "$client" \\',
+        "prompt-agent-independent",
+    ),
+    "prompt-agent-string-compare": (
+        "status.sh", 'if (left[i] + 0 > right[i] + 0) return 1\n                if (left[i] + 0 < right[i] + 0) return -1',
+        'if (left[i] "" > right[i] "") return 1\n                if (left[i] "" < right[i] "") return -1',
+        "prompt-agent-numeric",
+    ),
+    "prompt-agent-no-guard": (
+        "status.sh", "if (order != 0) return order > 0", "if (order != 0) return 0", "prompt-agent-higher",
+    ),
+    "prompt-agent-lowers-unfamiliar": (
+        "status.sh", r'part[2] !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 1', r'part[2] !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) return 0',
+        "prompt-agent-unfamiliar",
+    ),
+    "prompt-agent-no-throttle": (
+        "status.sh", "return fresh(part[3] + 0)", "return 0", "prompt-agent-fresh",
+    ),
+    "prompt-agent-never-stale": (
+        "status.sh", "return fresh(part[3] + 0)", "return 1", "prompt-agent-hour",
+    ),
+    "prompt-agent-broken-kept": (
+        "status.sh", "if (!value(mode, 0) || invalid) exit 1", 'if (!value(mode, 0) || invalid) exit (mode != "agent")',
+        "prompt-agent-broken",
+    ),
+    "prompt-agent-needs-git": (
+        "status.sh", '    record="$agents/$client.json"\n',
+        '    [ "${2-}" != --prompt ] || [ -n "$root" ] || exit 0\n    record="$agents/$client.json"\n',
+        "prompt-agent-outside-git",
+    ),
+    # Commands outside a prompt must lower a higher version too.
+    "prompt-agent-guards-session-start": (
+        "status.sh", 'if [ "${2-}" != --prompt ] || ! { [ -f "$record" ] &&\n        raven_json agent',
+        'if { [ "${2-}" != --prompt ] && ! grep -qs 99.0.0 "$record"; } || ! { [ -f "$record" ] &&\n        raven_json agent',
+        "prompt-agent-session-start",
+    ),
     "prompt-noisy": (
         "plugins/context-raven/hooks/hooks.json", r'--prompt >/dev/null 2>&1 ;;\n    esac',
         r'--prompt >/dev/null 2>&1; echo noise ;;\n    esac', "prompt-claude-code-output",
@@ -944,6 +986,17 @@ WINDOWS_MUTATIONS = {
     ),
     "windows-prompt-no-throttle": (
         "status.ps1", "if ($previous -is [long] -and", "if ($false -and", "windows-prompt-hour",
+    ),
+    "windows-prompt-agent-never": (
+        "status.ps1", "!$Prompt -or (Test-RavenAgentRecordDue", "!$Prompt -and (Test-RavenAgentRecordDue",
+        "windows-prompt-agent-missing",
+    ),
+    "windows-prompt-agent-string-compare": (
+        "status.ps1", "return [double] $left[$i] -lt [double] $right[$i]", "return $left[$i] -clt $right[$i]",
+        "windows-prompt-agent-numeric",
+    ),
+    "windows-prompt-agent-no-guard": (
+        "status.ps1", "return [double] $left[$i] -lt [double] $right[$i]", "return $true", "windows-prompt-agent-higher",
     ),
     "windows-prompt-no-future-bound": (
         "status.ps1", " -and $previous -le $lastSeen", "", "windows-prompt-future",

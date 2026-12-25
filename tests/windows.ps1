@@ -250,7 +250,11 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
         Assert-Equal windows-prompt-missing $false ([IO.Directory]::Exists($data))
         [void] [IO.Directory]::CreateDirectory($data)
         Invoke-PromptHook $text $Work $client $mirror $Plugin $timeout
-        Assert-Equal windows-prompt-outside 0 ([IO.Directory]::GetFileSystemEntries($data)).Length
+        $agent = Join-Path $data "agents/$client.json"
+        $version = ([IO.File]::ReadAllText($CodexManifest) | ConvertFrom-Json).version
+        Assert-Equal windows-prompt-agent-missing $true ([IO.File]::Exists($agent))
+        Assert-Equal windows-prompt-outside 1 ([IO.Directory]::GetFileSystemEntries($data)).Length
+        Assert-Equal windows-prompt-agent-outside $null ([IO.File]::ReadAllText($agent) | ConvertFrom-Json).projectRoot
         Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-first $true ([IO.File]::Exists($record))
         $stale = [IO.File]::ReadAllText($record) | ConvertFrom-Json
@@ -279,7 +283,28 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
         Invoke-PromptHook $text $Linked $client $mirror $Plugin $timeout
         Assert-Equal windows-prompt-mtime $mtime ([IO.File]::GetLastWriteTimeUtc($record))
         Assert-Equal windows-prompt-bytes $bytes ([Convert]::ToBase64String([IO.File]::ReadAllBytes($record)))
-        Assert-Equal windows-prompt-no-agent $false ([IO.Directory]::Exists((Join-Path $data 'agents')))
+        $newer = Join-Path $Work "plugin-0.10.0-$client"
+        Copy-Item -LiteralPath $Plugin -Destination $newer -Recurse
+        foreach ($name in '.claude-plugin', '.codex-plugin') {
+            $manifest = Join-Path $newer "$name/plugin.json"
+            [IO.File]::WriteAllText($manifest, [IO.File]::ReadAllText($manifest).Replace("`"version`": `"$version`"", '"version": "0.10.0"'))
+        }
+        # label, recorded version, age in ms, plugin that runs, version expected afterwards ($null: bytes unchanged)
+        foreach ($case in @(
+                @('lower', '0.0.1', 0, $Plugin, $version), @('numeric', '0.9.0', 0, $newer, '0.10.0'),
+                @('higher', '99.0.0', 3700000, $Plugin, $null), @('unfamiliar', '0.0.1-beta', 3700000, $Plugin, $null),
+                @('fresh', $version, 3590000, $Plugin, $null), @('hour', $version, 3700000, $Plugin, $version),
+                @('broken', $null, 0, $Plugin, $version))) {
+            $label, $recorded, $age, $root, $after = $case
+            $json = if ($null -eq $recorded) { '{' } else {
+                @{ client = $client; pluginVersion = $recorded; projectRoot = $null
+                    lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $age } | ConvertTo-Json -Compress
+            }
+            [IO.File]::WriteAllText($agent, $json)
+            Invoke-PromptHook $text $Linked $client $mirror $root $timeout
+            if ($null -eq $after) { Assert-Equal "windows-prompt-agent-$label" $json ([IO.File]::ReadAllText($agent)) }
+            else { Assert-Equal "windows-prompt-agent-$label" $after ([IO.File]::ReadAllText($agent) | ConvertFrom-Json).pluginVersion }
+        }
         $original = Get-Acl -LiteralPath $activity
         $acl = Get-Acl -LiteralPath $activity
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -290,7 +315,7 @@ function Test-PromptHooks ($Work, $Project, $Linked, $Second, $ProjectActivity, 
             Assert-Equal windows-prompt-read-only 1 ([IO.Directory]::GetFileSystemEntries($activity)).Length
         } finally { Set-Acl -LiteralPath $activity -AclObject $original }
     }
-    'PASS Windows Claude and Codex prompt hooks refresh only stale project activity'
+    'PASS Windows Claude and Codex prompt hooks refresh activity and agent records'
 }
 
 function Test-Seen ($Work) {

@@ -561,7 +561,7 @@ commands = {client: config["UserPromptSubmit"][0]["hooks"][0]["command"]
 assert agy.get("PreInvocation"), "FAIL prompt-antigravity-hook"
 commands["antigravity"] = agy["PreInvocation"][0]["command"]
 
-def run(client, cwd=work / "seen-linked", payload=None, guard=False):
+def run(client, cwd=work / "seen-linked", payload=None, guard=False, plugin=plugin):
     env = dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"),
                CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT=str(plugin) if guard or client != "claude-code" else "",
                CONTEXT_RAVEN_SEEN_CLIENT="", CODEX_THREAD_ID="")
@@ -586,10 +586,12 @@ for client in commands:
     assert not data.exists(), "FAIL prompt-missing-data"
 data.mkdir()
 run("claude-code", guard=True)
-run("codex", work / "no-git")
 for invalid in ("{", "{}", '{"cwd":"."}', '{"cwd":"/missing","cwd":"/"}'):
     run("antigravity", payload=invalid)
 assert not list(data.iterdir()), "FAIL prompt-invalid-project"
+run("codex", work / "no-git")
+assert (data / "agents").is_dir(), "FAIL prompt-agent-outside-git"
+assert [json.loads(p.read_bytes())["projectRoot"] for p in (data / "agents").iterdir()] == [None], "FAIL prompt-agent-outside-git"
 run("codex")
 assert record.is_file(), "FAIL prompt-first-write"
 # zsh parses the whole polyglot before running it, including the PowerShell branch.
@@ -644,13 +646,92 @@ for client in commands:
     value = json.loads(record.read_bytes())
     assert start <= value["lastSeen"] <= time.time() * 1000, f"FAIL prompt-{client}-refresh"
     assert value == dict(projectRoot=str(project), lastSeen=value["lastSeen"], client=client), f"FAIL prompt-{client}-record"
-    assert list(data.iterdir()) == [activity] and list(activity.iterdir()) == [record], "FAIL prompt-extra-files"
+    assert sorted(data.iterdir()) == [activity, data / "agents"] and list(activity.iterdir()) == [record], "FAIL prompt-extra-files"
     # Backdate only mtime. A recent lastSeen must still prevent a replacement.
     os.utime(record, (1, 1))
     before = snapshot()
     run(client)
     assert snapshot() == before, "FAIL prompt-throttle"
 expected.write_text(json.dumps(dict(projectRoot=str(project), lastSeen=value["lastSeen"], client="antigravity")))
+
+# The agent record: a prompt repairs or raises it and never lowers its version.
+version = json.loads((plugin / ".codex-plugin/plugin.json").read_text())["version"]
+newer = work / "plugin-0.10.0"
+shutil.copytree(plugin, newer)
+for manifest in newer.glob(".*-plugin/plugin.json"):
+    manifest.write_text(manifest.read_text().replace(f'"version": "{version}"', '"version": "0.10.0"'))
+
+def put(path, owner, recorded, age=0, **other):
+    value = dict(client=owner, pluginVersion=recorded, lastSeen=int(time.time() * 1000) - age, projectRoot=None)
+    value.update(other)
+    path.write_text(json.dumps(value))
+
+def written(path, client, label, recorded=version, root=str(project), **options):
+    start = int(time.time()) * 1000
+    run(client, **options)
+    assert path.is_file(), f"FAIL {label}"
+    try:
+        value = json.loads(path.read_bytes())
+    except ValueError:
+        value = {}
+    assert value == dict(client=client, pluginVersion=recorded, lastSeen=value.get("lastSeen"),
+                         projectRoot=root) and start <= value["lastSeen"] <= time.time() * 1000, f"FAIL {label}"
+
+def kept(path, client, label, **options):
+    before = snapshot(path)
+    run(client, **options)
+    assert snapshot(path) == before, f"FAIL {label}"
+
+main_data = data
+for client in commands:
+    data = work / f"agent-data-{client}"
+    data.mkdir()
+    path = data / "agents" / f"{client}.json"
+    written(path, client, "prompt-agent-missing")
+    other, = (data / "activity").iterdir()
+    # A current activity record does not stop the version write.
+    put(path, client, "0.0.1")
+    before = snapshot(other)
+    written(path, client, "prompt-agent-independent")
+    assert snapshot(other) == before, "FAIL prompt-agent-activity-throttle"
+    put(path, client, "0.9.0")
+    written(path, client, "prompt-agent-numeric", recorded="0.10.0", plugin=newer)
+    for age in (0, 3700000):
+        put(path, client, "99.0.0", age)
+        kept(path, client, "prompt-agent-higher")
+        put(path, client, "0.0.1-beta", age)
+        kept(path, client, "prompt-agent-unfamiliar")
+    put(path, client, version, 3590000)
+    kept(path, client, "prompt-agent-fresh")
+    for age in (3700000, -3600000):
+        put(path, client, version, age)
+        written(path, client, "prompt-agent-hour")
+    put(path, client, "99.0.0", client="other")
+    written(path, client, "prompt-agent-invalid")
+    for broken in ("{", "{}", json.dumps(dict(client=client, pluginVersion="99.0.0", lastSeen="1", projectRoot=None)),
+                   json.dumps(dict(client=client, pluginVersion="99.0.0", lastSeen=1, projectRoot=1))):
+        path.write_text(broken)
+        written(path, client, "prompt-agent-broken")
+    put(path, client, "0.0.1")
+    written(path, client, "prompt-agent-outside-git", root=None, cwd=work / "no-git")
+    # A session start always writes, also after a downgrade.
+    put(path, client, "99.0.0")
+    env = dict(os.environ, CONTEXT_RAVEN_MIRROR=str(data / "mirror.json"), CONTEXT_RAVEN_SEEN_CLIENT=client,
+               CLAUDE_PLUGIN_ROOT=str(plugin), PLUGIN_ROOT="" if client == "claude-code" else str(plugin))
+    subprocess.run(["sh", plugin / "skills/context-raven/scripts/status.sh", "--session-start"],
+                   cwd=work / "seen-linked", env=env, check=True, timeout=2)
+    assert json.loads(path.read_bytes())["pluginVersion"] == version, "FAIL prompt-agent-session-start"
+    # An agents folder that refuses writes must not break the prompt.
+    put(path, client, "0.0.1")
+    path.parent.chmod(0o500)
+    if os.access(path.parent, os.W_OK):
+        os.environ["RAVEN_TEST_SEEN_MOVE_FAIL"] = "1"
+    try:
+        kept(path, client, "prompt-agent-read-only")
+    finally:
+        path.parent.chmod(0o700)
+        os.environ.pop("RAVEN_TEST_SEEN_MOVE_FAIL", None)
+data = main_data
 activity.chmod(0o500)
 # A privileged runner can bypass mode bits. Force the same failure at rename there.
 if os.access(activity, os.W_OK):
@@ -668,7 +749,7 @@ finally:
     activity.chmod(0o700)
 PY
     check_activity prompt-activity "$work/prompt-data/activity/${project_activity##*/}" "$work/prompt-expected.json"
-    echo 'PASS prompt hooks refresh project activity hourly, stay silent and tolerate unavailable storage'
+    echo 'PASS prompt hooks refresh activity and agent records, never lower a version, stay silent'
 )
 
 for script in "$scripts"/*.sh; do

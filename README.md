@@ -136,7 +136,7 @@ folders. To turn auto-watch off, create the `no-auto-watch` marker described in 
 Auto-watch can re-add a folder that Context Raven removed for inactivity when you start a session there; a folder you removed yourself stays removed.
 
 With a plugin manifest present, each Claude Code session start (including resume,
-clear and compact) and the install, status, watch, open and feedback commands update
+clear and compact) and the install, status, watch, open and feedback commands write
 `agents/<client>.json` beside `watched-folders.json`, even when auto-watch is off.
 The record contains the client, plugin version, `lastSeen` in Unix milliseconds
 and `projectRoot`. The plugin uses the canonical Git root, or `null` when Git
@@ -146,8 +146,13 @@ updates one `activity/<id>.json` per root with `projectRoot`, `lastSeen` and
 `client`. Both files stay on the computer.
 Claude Code and Codex check project activity when you submit a prompt (`UserPromptSubmit`).
 Antigravity checks before each model call (`PreInvocation`), which can happen several times per turn.
-These hooks update only the project activity record, and only if it is missing or its
-`lastSeen` is more than an hour old.
+These hooks update the project activity record only if it is missing or its
+`lastSeen` is more than an hour old. They also write `agents/<client>.json`, so the app
+shows the new version after a plugin update without a new session. They do so if the record
+is missing or not valid, if its version is lower than the running plugin, or if it has the
+same version and its `lastSeen` is more than an hour old or in the future. A prompt never
+lowers the recorded version, because older sessions keep running the old plugin. Session
+start and the commands above always write it.
 
 The shell scripts round `lastSeen` down to whole seconds. When two writes race,
 the recorded time can go backwards by milliseconds. For commands outside hooks,

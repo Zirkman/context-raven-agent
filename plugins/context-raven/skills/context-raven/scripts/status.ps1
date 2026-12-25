@@ -233,6 +233,29 @@ function Get-RavenPluginVersion ([string] $ScriptDirectory, [string] $Client) {
     } catch { }
 }
 
+# True when a prompt must write the agent record. It never lowers the version (status.sh keep_agent).
+function Test-RavenAgentRecordDue ([string] $File, [string] $Client, [string] $Version, [long] $Now) {
+    try {
+        $record = [IO.File]::ReadAllText($File) | ConvertFrom-Json -ErrorAction Stop
+        $recorded = $record.pluginVersion
+        $seen = $record.lastSeen
+        if ($record.client -isnot [string] -or $record.client -cne $Client) { return $true }
+        if ($recorded -isnot [string] -or !$recorded -or $recorded.Length -gt 128) { return $true }
+        if (($seen -isnot [int] -and $seen -isnot [long]) -or $seen -le 0) { return $true }
+        if ($null -ne $record.projectRoot -and $record.projectRoot -isnot [string]) { return $true }
+        if ($recorded -cne $Version) {
+            $plain = '\A[0-9]+\.[0-9]+\.[0-9]+\z'
+            if ($recorded -cnotmatch $plain -or $Version -cnotmatch $plain) { return $false }
+            $left = $recorded.Split('.')
+            $right = $Version.Split('.')
+            foreach ($i in 0..2) {
+                if ([double] $left[$i] -ne [double] $right[$i]) { return [double] $left[$i] -lt [double] $right[$i] }
+            }
+        }
+        return $seen -lt ($Now - 3600000) -or $seen -gt $Now
+    } catch { return $true }
+}
+
 function Write-RavenSeen ([string] $ScriptDirectory, [switch] $Prompt) {
     try {
         $mirror = Get-RavenMirrorPath
@@ -248,8 +271,9 @@ function Write-RavenSeen ([string] $ScriptDirectory, [switch] $Prompt) {
         # PowerShell 5.1 writes as {} in ConvertTo-Json; the app reads projectRoot as a string or null.
         try { $root = Get-RavenGitRoot; if ($root) { $projectRoot = [string] $root } } catch { }
         $lastSeen = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        if (!$Prompt) {
-            Write-RavenSeenFile (Join-Path $dataDirectory 'agents') $client @{
+        $agents = Join-Path $dataDirectory 'agents'
+        if (!$Prompt -or (Test-RavenAgentRecordDue (Join-Path $agents "$client.json") $client $version $lastSeen)) {
+            Write-RavenSeenFile $agents $client @{
                 client = $client
                 pluginVersion = $version
                 lastSeen = $lastSeen
