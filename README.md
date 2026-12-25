@@ -15,8 +15,7 @@ These actions need no Context Raven account.
 ### Claude Code
 
 ```sh
-claude plugin marketplace add Zirkman/context-raven-agent
-claude plugin install context-raven@context-raven
+claude plugin install context-raven --marketplace Zirkman/context-raven-agent
 ```
 
 ### Codex
