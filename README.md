@@ -85,7 +85,11 @@ claude plugin marketplace update context-raven
 claude plugin update context-raven@context-raven
 ```
 
-In Codex, refresh the marketplace and start a new session:
+Then run `/reload-plugins` in an open session and send a message, or start a new session. The
+**Plugin** page in Context Raven then shows the new version.
+
+In Codex, refresh the marketplace, approve the plugin's hooks again (**Settings → Hooks** in the
+Codex app, `/hooks` in the terminal) and start a new session:
 
 ```sh
 codex plugin marketplace upgrade context-raven
